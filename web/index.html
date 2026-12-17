@@ -1,0 +1,350 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#f6f3ec">
+<title>FeedDrop · 推送托管</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/base.css">
+<script src="/i18n.js"></script>
+<script src="/ui.js"></script>
+<style>
+.cl-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.cl-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.cl-name { font-size: 15.5px; font-weight: 650; color: var(--fg); text-decoration: none; }
+.cl-name:hover { color: var(--accent); text-decoration: none; }
+.cl-name::after { content: " ↗"; font-size: 0.8em; color: var(--dim); }
+.cl-meta { font-size: 12.5px; color: var(--fg-2); margin-top: 4px; word-break: break-all; }
+.cl-acts { display: flex; gap: 6px; flex-wrap: wrap; }
+
+.chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 12px; }
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  color: var(--fg);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 3px 10px;
+  text-decoration: none;
+  transition: border-color .12s, color .12s;
+}
+.chip:hover { border-color: var(--accent); color: var(--accent); text-decoration: none; }
+.chip .n { font-family: var(--font-mono); font-size: 11px; color: var(--dim); }
+
+.cl-drawer {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.cl-drawer[hidden] { display: none; }
+
+.tok-box {
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line));
+  border-radius: var(--radius);
+  padding: 14px 16px;
+  margin-bottom: 16px;
+}
+.tok-box .tok-val {
+  display: block;
+  margin: 8px 0;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  word-break: break-all;
+}
+
+.pv { list-style: none; margin: 10px 0 0; padding: 0; border-top: 1px solid var(--line); }
+.pv li { padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+.pv li:last-child { border-bottom: 0; padding-bottom: 0; }
+.pv .t { color: var(--fg); font-weight: 500; text-decoration: none; }
+.pv .t:hover { color: var(--accent); }
+.pv .d { color: var(--dim); font-size: 11.5px; margin-left: 6px; font-family: var(--font-mono); }
+.pv .x { color: var(--fg-2); font-size: 12px; margin-top: 2px; line-height: 1.5; }
+
+.manual { margin-top: 26px; }
+.manual summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--dim);
+  padding: 6px 0;
+}
+.manual[open] summary { color: var(--fg); margin-bottom: 10px; }
+</style>
+</head>
+<body data-nav="feeds" data-i18n-title="title.home">
+<header id="fd-nav"></header>
+<main class="fd-main">
+  <div class="fd-head">
+    <div>
+      <h1 data-i18n="home.heading">推送托管</h1>
+    </div>
+    <div class="fd-head-acts">
+      <button type="button" class="btn" id="toggle-feed" data-i18n="home.add_feed">+ 新建 feed</button>
+      <button type="button" class="btn primary" id="toggle-client" data-i18n="home.add_client">+ 注册客户端</button>
+    </div>
+  </div>
+
+  <div class="fd-metrics" id="stats"><span data-i18n="common.loading">读取中…</span></div>
+
+  <div class="fd-panel" id="panel-client" hidden>
+    <form id="newclient" class="fd-form-row">
+      <div class="field">
+        <label class="fd-label" data-i18n="home.client_name">客户端名称</label>
+        <input class="fd-input" name="name" placeholder="例如：Mac 采集器" data-i18n-placeholder="home.client_ph" required>
+      </div>
+      <button type="submit" class="btn primary" data-i18n="home.client_submit">注册并领令牌</button>
+      <button type="button" class="btn ghost" id="cancel-client" data-i18n="common.cancel">取消</button>
+    </form>
+  </div>
+
+  <div class="fd-panel" id="panel-feed" hidden>
+    <form id="newfeed" class="fd-form-row">
+      <div class="field">
+        <label class="fd-label" data-i18n="home.feed_name">feed 名称</label>
+        <input class="fd-input" name="name" placeholder="例如：某公众号" data-i18n-placeholder="home.feed_ph" required>
+      </div>
+      <button type="submit" class="btn primary" data-i18n="home.feed_submit">创建 feed</button>
+      <button type="button" class="btn ghost" id="cancel-feed" data-i18n="common.cancel">取消</button>
+    </form>
+  </div>
+
+  <div id="tok-slot"></div>
+  <div class="fd-status" id="st" style="margin:0 0 12px"></div>
+
+  <div class="fd-sec"><h2 data-i18n="home.clients_title">客户端</h2></div>
+  <div id="clients"><div class="fd-empty" data-i18n="common.loading">读取中…</div></div>
+
+  <details id="manual" class="manual" hidden>
+    <summary data-i18n="home.loose_title">无归属的 feed</summary>
+    <div id="loose"></div>
+  </details>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const { esc, when, copy, toast, t } = window.FD;
+const msg = (text, ok = true) => {
+  $('st').textContent = text;
+  $('st').className = 'fd-status ' + (ok ? 'ok' : 'err');
+  toast(text, !ok);
+};
+
+const panelClient = $('panel-client');
+const panelFeed = $('panel-feed');
+$('toggle-client').onclick = () => {
+  panelFeed.hidden = true;
+  panelClient.hidden = !panelClient.hidden;
+  if (!panelClient.hidden) panelClient.querySelector('input[name=name]').focus();
+};
+$('cancel-client').onclick = () => { panelClient.hidden = true; };
+
+$('toggle-feed').onclick = () => {
+  panelClient.hidden = true;
+  panelFeed.hidden = !panelFeed.hidden;
+  if (!panelFeed.hidden) panelFeed.querySelector('input[name=name]').focus();
+};
+$('cancel-feed').onclick = () => { panelFeed.hidden = true; };
+
+async function post(path, body) {
+  const r = await fetch(path, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { msg(j.error || t('common.failed', { status: r.status }), false); return null; }
+  return j;
+}
+
+function feedChips(mine) {
+  if (!mine.length) return `<div class="chips"><span class="fd-badge">${esc(t('home.no_feeds'))}</span></div>`;
+  return '<div class="chips">' + mine.map(f =>
+    `<a class="chip" href="${esc(f.page || ('/feed/' + f.id + '/'))}" target="_blank" rel="noreferrer">` +
+    `${esc(f.name)}<span class="n">${f.entries || 0}</span></a>`
+  ).join('') + '</div>';
+}
+
+function clientCard(c, mine = []) {
+  const page = `/client/${encodeURIComponent(c.id)}/`;
+  return `<div class="fd-card" data-cid="${esc(c.id)}">
+    <div class="cl-head">
+      <div>
+        <div class="cl-top">
+          <a class="cl-name" href="${page}">${esc(c.name)}</a>
+          <span class="fd-badge fd-mono">${esc(c.id)}</span>
+        </div>
+        <div class="cl-meta">${esc(t('home.client_meta', { feeds: mine.length, when: when(c.last_push) }))}<code class="fd-code">${esc(c.token_id || t('common.none'))}</code></div>
+      </div>
+      <div class="cl-acts">
+        <a class="btn sm" href="${page}">${esc(t('home.view_page'))}</a>
+        <button type="button" class="btn sm ghost" data-act="ctoggle">${esc(t('common.manage'))}</button>
+      </div>
+    </div>
+    ${feedChips(mine)}
+    <div class="cl-drawer" hidden>
+      <input class="fd-input" data-k="name" value="${esc(c.name)}" placeholder="${esc(t('home.client_name'))}">
+      <button type="button" class="btn sm" data-act="cname" data-id="${esc(c.id)}">${esc(t('home.rename'))}</button>
+      <button type="button" class="btn sm danger" data-act="cdel" data-id="${esc(c.id)}">${esc(t('common.delete'))}</button>
+    </div>
+  </div>`;
+}
+
+function feedPreview(f) {
+  const rows = f.sample || [];
+  if (!rows.length) return '';
+  return `<ul class="pv">` + rows.map(e =>
+    `<li><a class="t" href="${esc(e.url)}" target="_blank" rel="noreferrer">${esc(e.title || t('common.untitled'))}</a>` +
+    `<span class="d">${esc(e.published || '')}</span>` +
+    `${e.excerpt ? `<div class="x">${esc(e.excerpt)}</div>` : ''}</li>`
+  ).join('') + `</ul>`;
+}
+
+function feedCard(f) {
+  const off = !!f.disabled;
+  return `<div class="fd-card${off ? ' off' : ''}">
+    <div class="cl-head">
+      <div>
+        <div class="cl-top">
+          <a class="cl-name" href="${esc(f.page || ('/feed/' + f.id + '/'))}" target="_blank" rel="noreferrer">${esc(f.name)}</a>
+          <span class="fd-badge fd-mono">${esc(f.id)}</span>
+          ${off ? `<span class="fd-badge bad">${esc(t('home.disabled_badge'))}</span>` : ''}
+        </div>
+        <div class="cl-meta">${esc(t('home.feed_meta', { n: f.entries || 0 }))}${f.oldest ? esc(t('home.feed_oldest', { date: f.oldest })) : ''}${esc(t('home.feed_last', { when: when(f.last_push) }))}</div>
+        <div class="cl-meta">Atom: <code class="fd-code">${esc(f.feed)}</code></div>
+      </div>
+      <div class="cl-acts">
+        <button type="button" class="btn sm" data-act="copy" data-id="${esc(f.id)}" data-val="${esc(f.feed)}">${esc(t('home.copy_atom'))}</button>
+        <button type="button" class="btn sm ghost" data-act="copy" data-id="${esc(f.id)}" data-val="${esc(f.json)}">${esc(t('home.copy_json'))}</button>
+        <button type="button" class="btn sm ghost" data-act="copy" data-id="${esc(f.id)}" data-val="${esc(f.ingest)}">${esc(t('home.copy_ingest'))}</button>
+        <button type="button" class="btn sm ghost" data-act="ftoggle-drawer">${esc(t('common.manage'))}</button>
+      </div>
+    </div>
+    ${feedPreview(f)}
+    <div class="cl-drawer" hidden>
+      <input class="fd-input" data-k="name" value="${esc(f.name)}" placeholder="${esc(t('home.feed_name'))}">
+      <button type="button" class="btn sm" data-act="fsave" data-id="${esc(f.id)}">${esc(t('common.save'))}</button>
+      <button type="button" class="btn sm" data-act="ftoggle" data-id="${esc(f.id)}" data-off="${off ? 1 : ''}">${esc(off ? t('home.enable') : t('home.disable'))}</button>
+      <button type="button" class="btn sm danger" data-act="fdel" data-id="${esc(f.id)}">${esc(t('common.delete'))}</button>
+    </div>
+  </div>`;
+}
+
+async function load() {
+  const r = await fetch('/api/feeds');
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    $('clients').innerHTML = `<div class="fd-empty">${esc(d.error || r.status)}</div>`;
+    return;
+  }
+  const c = d.counts || {};
+  $('stats').innerHTML =
+    `<span><b>${c.clients || 0}</b> ${esc(t('home.stat_clients_unit'))}</span>
+     <span><b>${c.feeds || 0}</b> ${esc(t('home.stat_feeds_unit'))}</span>
+     <span>${esc(t('home.stat_disabled', { n: c.disabled || 0 }))}</span>
+     <span>${esc(t('home.stat_limit', { n: d.feed_limit || 0 }))}</span>
+     ${(d.site || {}).base_url ? `<span class="fd-mono">${esc(d.site.base_url)}</span>` : ''}`;
+
+  const clients = d.clients || [];
+  const feeds = d.feeds || [];
+  $('clients').innerHTML = clients.length
+    ? clients.map(cl => clientCard(cl, feeds.filter(f => f.client === cl.id))).join('')
+    : `<div class="fd-empty">${esc(t('home.no_clients'))}</div>`;
+
+  const loose = feeds.filter(f => !clients.some(cl => cl.id === f.client));
+  $('manual').hidden = !loose.length;
+  $('manual').open = !!loose.length;
+  $('loose').innerHTML = loose.map(feedCard).join('');
+
+  document.querySelectorAll('[data-act]').forEach(el => {
+    const id = el.dataset.id, act = el.dataset.act;
+    if (act === 'ctoggle' || act === 'ftoggle-drawer') {
+      el.onclick = () => {
+        const drawer = el.closest('.fd-card').querySelector('.cl-drawer');
+        drawer.hidden = !drawer.hidden;
+        el.textContent = drawer.hidden ? t('common.manage') : t('common.collapse');
+      };
+    }
+    if (act === 'copy') el.onclick = async () => {
+      const ok = await copy(el.dataset.val);
+      msg(ok ? t('common.copied', { val: el.dataset.val }) : t('common.copy_fail'), ok);
+    };
+    if (act === 'fsave') el.onclick = async () => {
+      const card = el.closest('.fd-card');
+      const body = { id };
+      card.querySelectorAll('.cl-drawer input').forEach(inp => { body[inp.dataset.k] = inp.value; });
+      if (await post('/api/feeds', body)) { msg(t('common.saved')); load(); }
+    };
+    if (act === 'ftoggle') el.onclick = async () => {
+      if (await post('/api/feeds', { id, disabled: !el.dataset.off })) load();
+    };
+    if (act === 'fdel') el.onclick = async () => {
+      if (!confirm(t('home.confirm_del_feed'))) return;
+      if (await post('/api/feeds', { id, delete: true })) { msg(t('common.deleted')); load(); }
+    };
+    if (act === 'cname') el.onclick = async () => {
+      const card = el.closest('.fd-card');
+      const name = card.querySelector('.cl-drawer input[data-k=name]').value;
+      if (await post('/api/clients', { id, name })) { msg(t('common.saved')); load(); }
+    };
+    if (act === 'cdel') el.onclick = async () => {
+      if (!confirm(t('home.confirm_del_client'))) return;
+      if (await post('/api/clients', { id, delete: true })) { msg(t('common.deleted')); load(); }
+    };
+  });
+}
+
+$('newclient').onsubmit = async (ev) => {
+  ev.preventDefault();
+  const f = new FormData(ev.target);
+  const j = await post('/api/clients', { name: f.get('name') });
+  if (!j) return;
+  ev.target.reset();
+  panelClient.hidden = true;
+  $('tok-slot').innerHTML = `<div class="tok-box">
+    <div><b>${esc(t('home.token_once', { name: j.client.name }))}</b></div>
+    <code class="tok-val">${esc(j.token)}</code>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      <button type="button" class="btn sm primary" id="copytok">${esc(t('home.copy_token'))}</button>
+      <span class="dim-text fd-mono">${esc(t('home.client_id_label'))}: ${esc(j.client.id)}</span>
+    </div>
+  </div>`;
+  $('copytok').onclick = async () => {
+    const ok = await copy(j.token);
+    msg(ok ? t('home.token_copied') : t('common.copy_fail'), ok);
+  };
+  msg(t('home.client_registered', { name: j.client.name }));
+  load();
+};
+
+$('newfeed').onsubmit = async (ev) => {
+  ev.preventDefault();
+  const f = new FormData(ev.target);
+  const j = await post('/api/feeds', { name: f.get('name') });
+  if (!j) return;
+  ev.target.reset();
+  panelFeed.hidden = true;
+  msg(t(j.created ? 'home.feed_created' : 'home.feed_exists', { name: j.feed.name }));
+  load();
+};
+
+load();
+</script>
+</body>
+</html>

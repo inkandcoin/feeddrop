@@ -1,0 +1,30 @@
+services:
+  feeddrop:
+    build: .
+    image: feeddrop-ts:latest
+    container_name: feeddrop-ts
+    restart: unless-stopped
+    ports:
+      # Default binds loopback only; put a TLS-terminating reverse proxy in front.
+      # Use a temporary host port if 8790 is already occupied, e.g. "127.0.0.1:18790:8790".
+      - "127.0.0.1:${FD_HOST_PORT:-8790}:8790"
+    environment:
+      TZ: ${TZ:-UTC}
+      FD_ROOT: /app
+      # Public base URL used in Atom / JSON Feed links (recommended).
+      # FD_BASE_URL: https://drop.example.com
+      # Optional site icon:
+      # FD_ICON: https://drop.example.com/icon.png
+      # Optional bootstrap admin (only used when no user exists yet):
+      # FD_ADMIN_USER: admin
+      # FD_ADMIN_PASSWORD: change-me-long-password
+      # Optional fixed session signing secret (otherwise stored in SQLite):
+      # FD_SESSION_SECRET: ""
+    volumes:
+      # All state (SQLite database + WAL, inbox for local spool) lives here.
+      - feeddrop-data:/app/data
+      # Optional config.toml fallback:
+      # - ${HOME}/.config/feeddrop:/home/node/.config/feeddrop:ro
+
+volumes:
+  feeddrop-data:

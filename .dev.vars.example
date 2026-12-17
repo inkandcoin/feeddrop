@@ -1,0 +1,8 @@
+# Local development only (copy to .dev.vars; never commit .dev.vars).
+# The worker creates the admin user on bootstrap if none exists yet.
+FD_ADMIN_USER=admin
+FD_ADMIN_PASSWORD=dev-password-123
+# For local dev, override the production workers.dev URL in wrangler.jsonc:
+FD_BASE_URL=http://127.0.0.1:8787
+# Optional:
+# FD_SESSION_SECRET=

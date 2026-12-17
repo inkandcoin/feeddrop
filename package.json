@@ -1,0 +1,36 @@
+{
+  "name": "feeddrop",
+  "version": "0.2.0",
+  "description": "FeedDrop: turn pushed content into standard Atom & JSON Feeds (Cloudflare Workers + Node/Docker)",
+  "license": "MIT",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  },
+  "bin": {
+    "feeddrop": "dist/src/cli.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "start": "node --disable-warning=ExperimentalWarning dist/src/cli.js serve",
+    "dev:node": "npm run build && node --disable-warning=ExperimentalWarning dist/src/cli.js serve",
+    "test": "npm run build && node --disable-warning=ExperimentalWarning --test dist/test/*.test.js",
+    "check:js": "node --check web/i18n.js && node --check web/ui.js",
+    "typecheck:web": "tsc -p jsconfig.json",
+    "smoke:node": "bash scripts/smoke-node.sh",
+    "migrate:local": "wrangler d1 migrations apply feeddrop --local",
+    "dev:worker": "wrangler dev --local --port 8787",
+    "smoke:worker": "node scripts/smoke.mjs --base http://127.0.0.1:8787"
+  },
+  "dependencies": {
+    "@hono/node-server": "^1.14.0",
+    "hono": "^4.7.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "typescript": "^5.9.0",
+    "wrangler": "^4.0.0"
+  }
+}

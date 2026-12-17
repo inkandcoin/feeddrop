@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#f6f3ec">
+<title>FeedDrop · 设置</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/base.css">
+<script src="/i18n.js"></script>
+<script src="/ui.js"></script>
+<style>
+.row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.row input { flex: 1 1 180px; min-width: 0; }
+.row[hidden] { display: none; }
+.kv-act { display: inline-flex; align-items: center; gap: 10px; }
+.fd-pw { letter-spacing: 2px; color: var(--dim); }
+.tk {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 13.5px;
+  flex-wrap: wrap;
+}
+.tk:first-child { padding-top: 2px; }
+.tk:last-child { border-bottom: 0; padding-bottom: 2px; }
+.tk-id { font-family: var(--font-mono); font-size: 11.5px; color: var(--dim); }
+.tk-name { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.tk-name b { cursor: text; border-bottom: 1px dashed var(--line-strong); }
+.tk-name b:hover { color: var(--accent); border-bottom-color: var(--accent); }
+.tk-edit { flex: 0 1 220px; padding: 4px 8px; font-size: 13px; }
+</style>
+</head>
+<body data-nav="settings" data-i18n-title="title.settings">
+<header id="fd-nav"></header>
+<main class="fd-main">
+  <div class="fd-head">
+    <div>
+      <h1 data-i18n="settings.heading">设置</h1>
+    </div>
+    <div class="fd-head-acts">
+      <a class="btn ghost" href="/logout" data-i18n="settings.logout">退出登录</a>
+    </div>
+  </div>
+
+  <div class="fd-sec"><h2 data-i18n="settings.user_title">用户</h2></div>
+  <div class="fd-card" id="user"><div class="dim-text" data-i18n="common.loading">读取中…</div></div>
+
+  <div class="fd-sec"><h2 data-i18n="settings.tokens_title">访问令牌</h2></div>
+  <div class="fd-card">
+    <div id="tokens"><div class="dim-text" data-i18n="common.loading">读取中…</div></div>
+    <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
+      <div class="row">
+        <input class="fd-input" id="newlabel" placeholder="新令牌备注（例如：iPhone Reeder）" data-i18n-placeholder="settings.token_ph">
+        <button type="button" class="btn primary" id="mint" data-i18n="settings.token_mint">生成令牌</button>
+      </div>
+      <div class="fd-status" id="tst"></div>
+    </div>
+  </div>
+
+  <div class="fd-sec"><h2 data-i18n="settings.site_title">站点与数据</h2></div>
+  <div class="fd-card" id="site"><div class="dim-text" data-i18n="common.loading">读取中…</div></div>
+  <div class="fd-card" id="data"><div class="dim-text" data-i18n="common.loading">读取中…</div></div>
+
+  <div id="spool-wrap" hidden>
+    <div class="fd-sec">
+      <h2 data-i18n="settings.spool_title">同步盘收件箱（data/inbox）</h2>
+      <button type="button" class="btn sm" id="drain-btn" data-i18n="settings.spool_drain">立即收件</button>
+    </div>
+    <div class="fd-card" id="spool"></div>
+  </div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const { esc, toast, t } = window.FD;
+function msg(el, s, ok) { el.textContent = s; el.className = 'fd-status ' + (ok ? 'ok' : 'err'); }
+
+async function post(url, body) {
+  const r = await fetch(url, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body || {}),
+  });
+  return [r.ok, await r.json().catch(() => ({}))];
+}
+
+function renderUser(d) {
+  const el = $('user');
+  if (!d.auth_enabled) {
+    el.innerHTML = `<div class="dim-text" style="margin-bottom:10px">${esc(t('settings.no_user'))}</div>
+      <div class="row">
+        <input class="fd-input" id="uname" placeholder="${esc(t('settings.username'))}">
+        <input class="fd-input" id="upw" type="password" placeholder="${esc(t('settings.password'))}">
+        <button type="button" class="btn primary" id="uset">${esc(t('settings.set_user'))}</button>
+      </div>
+      <div class="fd-status" id="ust"></div>`;
+    $('uset').onclick = async () => {
+      const [ok, j] = await post('/api/auth/user', { name: $('uname').value, password: $('upw').value });
+      msg($('ust'), ok ? t('common.saved') : (j.error || t('common.fail')), ok);
+      if (ok) load();
+    };
+    return;
+  }
+  el.innerHTML = `
+    <div class="fd-kv"><span>${esc(t('settings.username'))}</span><b>${esc(d.user)}</b></div>
+    <div class="fd-kv"><span>${esc(t('settings.password'))}</span>
+      <span class="kv-act"><span class="fd-pw">••••••••</span>
+      <button type="button" class="btn sm ghost" id="pw-toggle">${esc(t('settings.change_pw'))}</button></span>
+    </div>
+    <div class="row" id="pw-row" hidden style="margin-top:12px">
+      <input class="fd-input" id="npw" type="password" placeholder="${esc(t('settings.new_pw'))}">
+      <button type="button" class="btn primary sm" id="pw-save">${esc(t('common.save'))}</button>
+      <button type="button" class="btn ghost sm" id="pw-cancel">${esc(t('common.cancel'))}</button>
+    </div>
+    <div class="fd-status" id="ust"></div>`;
+  $('pw-toggle').onclick = () => {
+    $('pw-row').hidden = !$('pw-row').hidden;
+    if (!$('pw-row').hidden) $('npw').focus();
+  };
+  $('pw-cancel').onclick = () => { $('pw-row').hidden = true; $('npw').value = ''; };
+  $('pw-save').onclick = async () => {
+    const [ok, j] = await post('/api/auth/password', { password: $('npw').value });
+    msg($('ust'), ok ? (j.note || t('common.saved')) : (j.error || t('common.fail')), ok);
+    if (ok) { $('npw').value = ''; $('pw-row').hidden = true; }
+  };
+}
+
+function renderTokens(list) {
+  const el = $('tokens');
+  if (!list.length) {
+    el.innerHTML = `<div class="dim-text">${esc(t('settings.no_tokens'))}</div>`;
+    return;
+  }
+  el.innerHTML = list.map(tk => `
+    <div class="tk" data-tid="${esc(tk.id)}">
+      <div class="tk-name">
+        <b data-rename title="${esc(t('settings.click_rename'))}">${esc(tk.label || t('common.unnamed'))}</b>
+        <span class="tk-id">${esc(tk.id)}${tk.last_used ? ' · ' + esc(tk.last_used.slice(0, 16)) : ''}</span>
+      </div>
+      <button type="button" class="btn sm danger" data-del="${esc(tk.id)}">${esc(t('common.delete'))}</button>
+    </div>`).join('');
+
+  el.querySelectorAll('[data-rename]').forEach(b => {
+    b.onclick = () => {
+      const row = b.closest('.tk');
+      const tid = row.dataset.tid;
+      const old = b.textContent;
+      const inp = document.createElement('input');
+      inp.className = 'fd-input tk-edit';
+      inp.value = old;
+      b.replaceWith(inp);
+      inp.focus();
+      inp.select();
+      const finish = async (save) => {
+        const val = inp.value.trim();
+        if (!save || !val || val === old) { load(); return; }
+        const [ok, j] = await post('/api/auth/tokens', { id: tid, label: val });
+        if (!ok) { msg($('tst'), j.error || t('common.fail'), false); }
+        load();
+      };
+      inp.onkeydown = ev => {
+        if (ev.key === 'Enter') { ev.preventDefault(); finish(true); }
+        if (ev.key === 'Escape') { finish(false); }
+      };
+      inp.onblur = () => finish(true);
+    };
+  });
+
+  el.querySelectorAll('[data-del]').forEach(b => {
+    b.onclick = async () => {
+      if (!confirm(t('settings.del_token_confirm'))) return;
+      const [ok, j] = await post('/api/auth/tokens', { delete: b.dataset.del });
+      msg($('tst'), ok ? t('common.deleted') : (j.error || t('common.fail')), ok);
+      if (ok) load();
+    };
+  });
+}
+
+$('mint').onclick = async () => {
+  const label = $('newlabel').value.trim();
+  const [ok, j] = await post('/api/auth/tokens', { label });
+  if (!ok) { msg($('tst'), j.error || t('common.fail'), false); return; }
+  $('newlabel').value = '';
+  $('tst').innerHTML = `${esc(t('settings.token_minted'))}<code class="fd-code">${esc(j.token)}</code>`;
+  $('tst').className = 'fd-status ok';
+  load();
+};
+
+$('drain-btn').onclick = async () => {
+  const [ok, j] = await post('/api/drain', {});
+  if (!ok) { toast(j.error || t('settings.drain_fail'), true); return; }
+  toast(t('settings.drain_ok', { a: j.accepted || 0, u: j.updated || 0, d: j.duplicated || 0 }));
+  load();
+};
+
+async function load() {
+  const r = await fetch('/api/settings');
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) return;
+  renderUser(d);
+  renderTokens(d.tokens || []);
+
+  const s = d.site || {};
+  $('site').innerHTML = `
+    <div class="fd-kv"><span>${esc(t('settings.base_url'))}</span><b>${esc(s.base_url || t('settings.not_set'))}</b></div>
+    ${s.source ? `<div class="fd-kv"><span>${esc(t('settings.site_source'))}</span><b>${esc(s.source)}</b></div>` : ''}
+    ${s.problem ? `<div class="fd-kv"><span>${esc(t('settings.site_problem'))}</span><b class="bad-text">${esc(s.problem)}</b></div>` : ''}`;
+
+  const dt = d.data || {};
+  const cnt = d.counts || {};
+  $('data').innerHTML = `
+    <div class="fd-kv"><span>${esc(t('settings.clients_count'))}</span><b>${cnt.clients || 0}</b></div>
+    <div class="fd-kv"><span>${esc(t('settings.feeds_count'))}</span><b>${cnt.feeds || 0}</b></div>
+    <div class="fd-kv"><span>${esc(t('settings.log_days'))}</span><b>${esc(t('settings.log_days_val', { n: dt.log_days || 0 }))}</b></div>
+    <div class="fd-kv"><span>${esc(t('settings.log_size'))}</span><b>${dt.log_mb || 0} MB</b></div>`;
+
+  const spool = d.spool || [];
+  $('spool-wrap').hidden = !spool.length;
+  if (spool.length) {
+    $('spool').innerHTML = spool.map(x =>
+      `<div class="fd-kv"><span>${esc(x.source_id)}</span><b>${esc(t('settings.spool_files', { n: x.files }))}</b></div>`
+    ).join('');
+  }
+}
+
+load();
+</script>
+</body>
+</html>

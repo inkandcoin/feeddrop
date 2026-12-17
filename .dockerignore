@@ -1,0 +1,14 @@
+.git/
+node_modules/
+dist/
+data/
+.wrangler/
+.dev.vars
+.dev.vars.*
+config.toml
+*.log
+*.tmp
+.DS_Store
+test/
+scripts/
+docs/
