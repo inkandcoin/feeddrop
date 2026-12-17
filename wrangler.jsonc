@@ -28,9 +28,6 @@
       "migrations_dir": "migrations"
     }
   ],
-  "routes": [
-    { "pattern": "feeddrop.yifeitao.com", "custom_domain": true }
-  ],
   "vars": {
     "FD_BASE_URL": "https://feeddrop.yifeitao.com",
     "FD_ICON": ""
