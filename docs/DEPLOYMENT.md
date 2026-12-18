@@ -9,7 +9,7 @@ FeedDrop 是一个单一 TypeScript 代码库，可部署到：
 
 两端共享同一套路由、鉴权、入站校验、Feed 渲染逻辑与 `web/` 静态前端。
 
-> 当前仓库的 `wrangler.jsonc` 已配置为一次实际部署：Worker `feeddrop`、D1 `feeddrop`（`database_id: 4631948b-705a-4496-84e0-d63505623853`）以及变量 `FD_BASE_URL=https://feeddrop.yifeitao.workers.dev`。它只使用 `*.workers.dev`，没有配置自定义域名。若用于你自己的账号，请按下面步骤替换 D1 配置和 `FD_BASE_URL`。
+> 当前仓库的 `wrangler.jsonc` 已配置为一次实际部署：Worker `feeddrop`、D1 `feeddrop`（`database_id: 4631948b-705a-4496-84e0-d63505623853`）、自定义域 `feeddrop-demo.inkandcoin.com`（`routes[].custom_domain`，同时显式 `workers_dev: true` 保留 `feeddrop.inkandcoin.workers.dev`）以及变量 `FD_BASE_URL=https://feeddrop-demo.inkandcoin.com`。若用于你自己的账号，请按下面步骤替换 D1 配置、域名与 `FD_BASE_URL`。
 
 ---
 
@@ -111,14 +111,14 @@ npx wrangler secret delete FD_ADMIN_PASSWORD
 
 ```jsonc
 "vars": {
-  "FD_BASE_URL": "https://feeddrop.yifeitao.workers.dev",
+  "FD_BASE_URL": "https://feeddrop-demo.inkandcoin.com",
   "FD_ICON": ""
 }
 ```
 
 - 第一次部署前若还不知道 `workers.dev` 地址（通常是 `https://<worker-name>.<你的子域>.workers.dev`），可先把 `FD_BASE_URL` 留空；Worker 会按请求 origin 生成 Feed 链接，部署后再填上真实地址重新部署即可。
 - 如果你的 Worker 名称/子域不同，请改成你自己的 `https://...workers.dev` 地址。
-- 当前默认只使用 Workers 自带的 `workers.dev` 触发地址，**不要在此时新增 routes / custom_domains，也不要改动已有域名 DNS**。
+- 全新部署可先只使用 Workers 自带的 `workers.dev` 触发地址，确认无误后再按第 7 节绑定自定义域。本仓库当前配置已绑定 `feeddrop-demo.inkandcoin.com`，并保留 `workers.dev` 地址。
 
 部署：
 
@@ -131,14 +131,14 @@ npx wrangler deploy
 ```
 Uploaded feeddrop (...)
 Deployed feeddrop triggers (...)
-  https://feeddrop.yifeitao.workers.dev
+  https://feeddrop-demo.inkandcoin.com
 ```
 
 检查健康接口与登录页：
 
 ```bash
-curl -sS https://feeddrop.yifeitao.workers.dev/healthz     # {"ok":true}
-curl -sS -o /dev/null -w '%{http_code}\n' https://feeddrop.yifeitao.workers.dev/login  # 200
+curl -sS https://feeddrop-demo.inkandcoin.com/healthz     # {"ok":true}
+curl -sS -o /dev/null -w '%{http_code}\n' https://feeddrop-demo.inkandcoin.com/login  # 200
 ```
 
 ### 6. 端到端验收
@@ -147,14 +147,14 @@ curl -sS -o /dev/null -w '%{http_code}\n' https://feeddrop.yifeitao.workers.dev/
 
 ```bash
 node scripts/smoke.mjs \
-  --base https://feeddrop.yifeitao.workers.dev \
+  --base https://feeddrop-demo.inkandcoin.com \
   --user admin \
   --password '你的管理员口令'
 ```
 
 > 如果本机访问外网需要代理，Node 22 可使用 `NODE_USE_ENV_PROXY=1`。也可以直接按冒烟脚本里的请求用 curl/浏览器手动验收。
 
-### 7. 以后绑定自定义域名（可选，当前不做）
+### 7. 绑定自定义域名（当前部署已绑定 feeddrop-demo.inkandcoin.com）
 
 1. 先准备好 DNS 与证书（例如把 `drop.example.com` 的 DNS 记录指向 Workers 或托管在 Cloudflare Zone 下）；
 2. 在 Cloudflare Dashboard → Workers & Pages → `feeddrop` → Settings → Domains & Routes → Add → Custom domain，或在 `wrangler.jsonc` 增加：

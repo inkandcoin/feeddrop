@@ -105,7 +105,7 @@ npx wrangler d1 execute feeddrop --remote --file init-admin.sql && rm init-admin
 npx wrangler deploy
 ```
 
-`wrangler.jsonc` 当前已指向本仓库的部署配置（D1 `feeddrop` 与 `https://feeddrop.yifeitao.workers.dev`）；自行部署请替换 `database_id`、`database_name` 与 `FD_BASE_URL`。默认只使用 `*.workers.dev`，不创建自定义域名或 DNS 记录。本地开发与完整步骤见 [部署文档](docs/DEPLOYMENT.md)。
+`wrangler.jsonc` 当前已指向本仓库的部署配置（D1 `feeddrop`、自定义域 `https://feeddrop-demo.inkandcoin.com` 与 `FD_BASE_URL`，同时保留 `workers.dev` 地址）；自行部署请替换 `database_id`、`database_name`、`routes` 与 `FD_BASE_URL`。本地开发与完整步骤见 [部署文档](docs/DEPLOYMENT.md)。
 
 ## 配置
 

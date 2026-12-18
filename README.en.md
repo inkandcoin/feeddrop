@@ -105,7 +105,7 @@ npx wrangler d1 execute feeddrop --remote --file init-admin.sql && rm init-admin
 npx wrangler deploy
 ```
 
-`wrangler.jsonc` currently points at this repository's deployment (D1 `feeddrop` and `https://feeddrop.yifeitao.workers.dev`); replace `database_id`, `database_name`, and `FD_BASE_URL` for your own deployment. By default only `*.workers.dev` is used; no custom domain or DNS record is created. See the [Deployment Guide](docs/DEPLOYMENT.en.md) for local dev and full steps.
+`wrangler.jsonc` currently points at this repository's deployment (D1 `feeddrop`, custom domain `https://feeddrop-demo.inkandcoin.com` with `FD_BASE_URL`, plus workers.dev kept enabled); replace `database_id`, `database_name`, `routes`, and `FD_BASE_URL` for your own deployment. See the [Deployment Guide](docs/DEPLOYMENT.en.md) for local dev and full steps.
 
 ## Configuration
 

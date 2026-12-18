@@ -9,7 +9,7 @@ FeedDrop is a single TypeScript codebase that runs on:
 
 Both runtimes share the same routes, auth, ingest validation, feed rendering, and `web/` frontend.
 
-> This repository's `wrangler.jsonc` is configured for a live deployment: Worker `feeddrop`, D1 `feeddrop` (`database_id: 4631948b-705a-4496-84e0-d63505623853`), and `FD_BASE_URL=https://feeddrop.yifeitao.workers.dev`. It only uses `*.workers.dev` with no custom domain. For your own account, replace the D1 configuration and `FD_BASE_URL` as described below.
+> This repository's `wrangler.jsonc` is configured for a live deployment: Worker `feeddrop`, D1 `feeddrop` (`database_id: 4631948b-705a-4496-84e0-d63505623853`), custom domain `feeddrop-demo.inkandcoin.com` (`routes[].custom_domain`, with `workers_dev: true` keeping `feeddrop.inkandcoin.workers.dev` enabled too), and `FD_BASE_URL=https://feeddrop-demo.inkandcoin.com`. For your own account, replace the D1 configuration, domain, and `FD_BASE_URL` as described below.
 
 ---
 
@@ -111,14 +111,14 @@ You can also change the password/username from the Settings page after signing i
 
 ```jsonc
 "vars": {
-  "FD_BASE_URL": "https://feeddrop.yifeitao.workers.dev",
+  "FD_BASE_URL": "https://feeddrop-demo.inkandcoin.com",
   "FD_ICON": ""
 }
 ```
 
 - If you don't know your `workers.dev` URL before the first deploy (`https://<worker-name>.<your-subdomain>.workers.dev`), leave `FD_BASE_URL` empty; the Worker falls back to the request origin, then set it and redeploy.
 - Replace it with your own `https://...workers.dev` URL if different.
-- By default only the built-in `workers.dev` trigger is used. **Do not add routes/custom_domains or change existing DNS at this stage.**
+- A fresh deployment can start with only the built-in `workers.dev` trigger and bind a custom domain later (section 7). This repository currently binds `feeddrop-demo.inkandcoin.com` and keeps `workers.dev` enabled too.
 
 Deploy:
 
@@ -131,14 +131,14 @@ Expected output:
 ```
 Uploaded feeddrop (...)
 Deployed feeddrop triggers (...)
-  https://feeddrop.yifeitao.workers.dev
+  https://feeddrop-demo.inkandcoin.com
 ```
 
 Check the health endpoint and login page:
 
 ```bash
-curl -sS https://feeddrop.yifeitao.workers.dev/healthz     # {"ok":true}
-curl -sS -o /dev/null -w '%{http_code}\n' https://feeddrop.yifeitao.workers.dev/login  # 200
+curl -sS https://feeddrop-demo.inkandcoin.com/healthz     # {"ok":true}
+curl -sS -o /dev/null -w '%{http_code}\n' https://feeddrop-demo.inkandcoin.com/login  # 200
 ```
 
 ### 6. End-to-end acceptance
@@ -147,14 +147,14 @@ The repository includes a shared HTTP smoke script (login → register client + 
 
 ```bash
 node scripts/smoke.mjs \
-  --base https://feeddrop.yifeitao.workers.dev \
+  --base https://feeddrop-demo.inkandcoin.com \
   --user admin \
   --password 'your-admin-password'
 ```
 
 > If outbound internet requires a proxy, Node 22 supports `NODE_USE_ENV_PROXY=1`. You can also verify manually with curl/browser using the same flow.
 
-### 7. Optional custom domain later (not done now)
+### 7. Bind a custom domain (current deployment uses feeddrop-demo.inkandcoin.com)
 
 1. Prepare DNS/TLS (e.g. point `drop.example.com` to Workers or host the zone on Cloudflare);
 2. Cloudflare Dashboard → Workers & Pages → `feeddrop` → Settings → Domains & Routes → Add → Custom domain, or add to `wrangler.jsonc`:
