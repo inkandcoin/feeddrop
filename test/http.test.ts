@@ -185,6 +185,8 @@ test("full push and subscribe flow over real HTTP", async () => {
     const feedPage = await req(`${srv.base}/feed/${fid}/`, { headers: sess });
     assert.equal(feedPage.status, 200);
     assert.ok(feedPage.text.includes("你好 FeedDrop"));
+    assert.ok(feedPage.text.includes("<h1>晚点</h1>"));
+    assert.ok(!feedPage.text.includes("{title}"));
     assert.ok((feedPage.headers.get("content-security-policy") || "").includes("script-src 'none'"));
     assert.equal(feedPage.headers.get("x-content-type-options"), "nosniff");
 

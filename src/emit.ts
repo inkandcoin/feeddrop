@@ -192,7 +192,7 @@ export function htmlPage(title: string, sub: string, recs: ComposedEntry[], html
   });
   const articles = blocks.length ? blocks.join("\n") : `<div class="fd-empty">${emptyLabel}</div>`;
   return PAGE.replace("{html_lang}", () => escapeHtml(htmlLang))
-    .replace("{title}", () => escapeHtml(title))
+    .replace(/\{title\}/g, () => escapeHtml(title))
     .replace("{sub}", () => escapeHtml(sub))
     .replace("{articles}", () => articles);
 }

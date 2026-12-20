@@ -172,6 +172,7 @@ ok(r.status === 200 && r.text.includes("全部推送"), "GET /u/all.atom");
 // 6. pages
 r = await req(`/feed/${feedId}/`, { headers: S });
 ok(r.status === 200 && r.text.includes("v2 更新版本"), "web preview /feed/<id>/");
+ok(r.text.includes(`<h1>Smoke Feed ${TAG}</h1>`) && !r.text.includes("{title}"), "preview title populated");
 ok((r.headers.get("content-security-policy") || "").includes("script-src 'none'"), "preview CSP header");
 ok(r.headers.get("x-content-type-options") === "nosniff", "preview nosniff header");
 r = await req(`/client/${clientId}/`, { headers: S });
