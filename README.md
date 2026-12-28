@@ -17,6 +17,7 @@
 - **内外分权与安全模型**：PBKDF2-HMAC-SHA256 口令哈希、令牌只存 sha256、HMAC 签名会话 Cookie（HttpOnly / SameSite=Lax / 反代 https 时 Secure）；Node 端保留本机回环免鉴权机器接口，Workers 端无回环概念（全部需凭据，文档说明）；`/api/ingest` 支持 CORS。
 - **SQLite 数据模型**：`entries` 追加历史表 + `latest_entries` 最新物化表 + 索引覆盖来源、按日窗口、同 id 取最新 `fetched`；删除 feed 不删历史。
 - **Feed 性能优化**：写入时预渲染 / 懒缓存到 `feed_cache` 表，响应带 `ETag` 与 `304`，`Cache-Control: private, max-age=60`；单条 feed 最多 2000 条，`/u/all.atom` 上限 300 条，适配 Workers 免费套餐 CPU 预算。
+- **公开示例展示（Demo）**：把 `FD_DEMO_MODE=1` 打开后，`/`（及 `/demo`）展示公开只读 showcase feeds，管理后台仍在 `/admin` / `/settings`；通过 CLI/API 给 feed 打上 `showcase` 标记即可公开 `/u/<id>.atom|json` 与 `/feed/<id>/`，清理命令只删非 showcase 的访客数据。
 - **同步盘收件箱（Node 端）**：将 `.jsonl` 放入 `data/inbox/<source_id>/`，用 `feeddrop ingest <feed> --drain` 或设置页「立即收件」/`POST /api/drain` 收件，完成后改名为 `.jsonl.done`；Workers 端请直接使用 HTTP `/api/ingest`。
 
 ## 架构
@@ -115,6 +116,7 @@ npx wrangler deploy
 | `FD_ICON` | 两端 | Feed 图标绝对 URL（http/https） |
 | `FD_SESSION_SECRET` | 可选 | 会话 HMAC 签名密钥；未设时首次建用户写入 SQLite/D1 `meta` 表 |
 | `FD_ADMIN_USER` / `FD_ADMIN_PASSWORD` | 两端 | 引导管理员：仅在尚无用户时于首次请求创建（Workers 用 secret，Node 可用 env；Node 仍推荐 CLI `user set`） |
+| `FD_DEMO_MODE` | 两端 | 设为 `1`/`true` 时 `/` 变为公开只读 showcase 展示页，管理后台在 `/admin`；`/demo` 始终可访问。不设时保持原默认行为 |
 | `FD_ROOT` | Node | 应用/数据根目录；默认自动探测项目根或编译产物上级目录 |
 | `FD_DB_PATH` | Node | SQLite 文件路径；默认 `<root>/data/feeddrop.db` |
 | `FD_HOST` / `FD_PORT` | Node | 监听地址与端口（CLI `--host` / `--port` 优先；默认 127.0.0.1:8790） |
@@ -129,8 +131,9 @@ node dist/src/cli.js [--root DIR] serve [--host HOST] [--port PORT]
 node dist/src/cli.js [--root DIR] user status|set <name> [--password PW]
 node dist/src/cli.js [--root DIR] token list|add [label]|delete <id>
 node dist/src/cli.js [--root DIR] client list|add <name>|rename <key> <name>|delete <key>
-node dist/src/cli.js [--root DIR] feed list|add <name> [--client <key>]|disable|enable|delete|status <key>
+node dist/src/cli.js [--root DIR] feed list|add <name> [--client <key>] [--showcase]|showcase <key> [on|off]|disable|enable|delete|status <key>
 node dist/src/cli.js [--root DIR] ingest <feed_id|name> [--file FILE] [--drain] [--now ISO]
+node dist/src/cli.js [--root DIR] demo cleanup --yes
 node dist/src/cli.js [--root DIR] db backup <dest.sqlite>
 node dist/src/cli.js bootstrap-sql --user <name> --password <pw>
 ```

@@ -83,6 +83,7 @@ export function startNodeServer(opts: {
     sessionSecret: config.sessionSecret,
     bootstrap: { user: config.adminUser, password: config.adminPassword },
     quiet,
+    demoMode: config.demoMode,
   });
 
   if (!quiet) {

@@ -34,6 +34,7 @@
   ],
   "vars": {
     "FD_BASE_URL": "https://feeddrop-demo.inkandcoin.com",
-    "FD_ICON": ""
+    "FD_ICON": "",
+    "FD_DEMO_MODE": "1"
   }
 }

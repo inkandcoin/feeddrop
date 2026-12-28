@@ -96,3 +96,47 @@ test("cli bootstrap-sql emits initialization SQL", () => {
   assert.match(r.stdout, /session_secret/);
   assert.ok(r.stdout.includes("'admin'"));
 });
+
+
+test("cli showcase marking and demo cleanup", () => {
+  const root = tempRoot("feeddrop-cli-demo-");
+  try {
+    let r = runCli(["--root", root, "user", "set", "admin", "--password", "password123"]);
+    assert.equal(r.status, 0, r.stderr);
+    r = runCli(["--root", root, "client", "add", "Showcase Client"]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(r.stdout.includes("Showcase Client"));
+
+    r = runCli(["--root", root, "feed", "add", "Showcase", "--client", "Showcase Client", "--showcase"]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(r.stdout.includes("[showcase]"));
+
+    r = runCli(["--root", root, "feed", "add", "Temporary"]);
+    assert.equal(r.status, 0, r.stderr);
+
+    const items = join(root, "items.jsonl");
+    writeFileSync(items, JSON.stringify({ url: "https://e.com/showcase", text: "keep" }), "utf8");
+    r = runCli(["--root", root, "ingest", "Showcase", "--file", items]);
+    assert.equal(r.status, 0, r.stderr);
+    writeFileSync(items, JSON.stringify({ url: "https://e.com/temp", text: "drop" }), "utf8");
+    r = runCli(["--root", root, "ingest", "Temporary", "--file", items]);
+    assert.equal(r.status, 0, r.stderr);
+
+    r = runCli(["--root", root, "demo", "cleanup"]);
+    assert.equal(r.status, 2);
+    r = runCli(["--root", root, "demo", "cleanup", "--yes"]);
+    assert.equal(r.status, 0, r.stderr);
+    const report = JSON.parse(r.stdout);
+    assert.equal(report.preserved_showcase_feeds, 1);
+    assert.equal(report.preserved_showcase_entries, 1);
+    assert.equal(report.deleted_feeds, 1);
+
+    r = runCli(["--root", root, "feed", "list"]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(r.stdout.includes("Showcase"));
+    assert.ok(!r.stdout.includes("Temporary"));
+    assert.ok(r.stdout.includes("[showcase]"));
+  } finally {
+    cleanupRoot(root);
+  }
+});

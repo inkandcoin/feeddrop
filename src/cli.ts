@@ -22,6 +22,7 @@ import {
   updateFeed,
 } from "./pushfeed.ts";
 import { NodeSpool } from "./spool.ts";
+import { cleanupDemoData } from "./demo.ts";
 import { parseTime } from "./contract.ts";
 import { randomHex } from "./ids.ts";
 
@@ -127,9 +128,11 @@ const USAGE = `FeedDrop：外部推送内容的 Feed 托管服务
   feeddrop [--root <dir>] client rename <key> <name>
   feeddrop [--root <dir>] client delete <key>
   feeddrop [--root <dir>] feed list
-  feeddrop [--root <dir>] feed add <name> [--client <key>]
+  feeddrop [--root <dir>] feed add <name> [--client <key>] [--showcase]
+  feeddrop [--root <dir>] feed showcase <key> [on|off]
   feeddrop [--root <dir>] feed disable|enable|delete|status <key>
   feeddrop [--root <dir>] ingest <source_id> [--file <path>] [--drain] [--now <iso>]
+  feeddrop [--root <dir>] demo cleanup --yes
   feeddrop [--root <dir>] db backup <dest.sqlite>
   feeddrop bootstrap-sql --user <name> --password <pw>
 `;
@@ -332,13 +335,13 @@ async function cmdFeed(root: string, args: string[]): Promise<number> {
         return 0;
       }
       for (const f of rows) {
-        const flag = f.disabled ? " [停用]" : "";
+        const flag = `${f.disabled ? " [停用]" : ""}${f.showcase ? " [showcase]" : ""}`;
         console.log(`${f.id}  ${f.name}${flag}  entries=${f.entries}  feed=${f.feed}`);
       }
       return 0;
     }
     if (action === "add") {
-      const { positional, flags } = parseCommandArgs(rest, ["client"]);
+      const { positional, flags } = parseCommandArgs(rest, ["client"], ["showcase"]);
       const name = positional[0];
       if (!name) {
         console.error("错误：缺少 feed 名称");
@@ -348,8 +351,31 @@ async function cmdFeed(root: string, args: string[]): Promise<number> {
       if (typeof flags.client === "string" && flags.client) {
         cid = (await resolveClient(db, flags.client)).id;
       }
-      const { row, created } = await createFeed(db, name, cid);
-      console.log(`${created ? "已创建" : "已存在"}：${row.name}  id=${row.id}  feed=${feedPath(row.id)}`);
+      const showcase = Boolean(flags.showcase);
+      const createdRes = await createFeed(db, name, cid, showcase);
+      let row = createdRes.row;
+      const created = createdRes.created;
+      if (showcase && !row.showcase) {
+        row = await updateFeed(db, row.id, { showcase: true });
+      }
+      console.log(`${created ? "已创建" : "已存在"}：${row.name}  id=${row.id}  feed=${feedPath(row.id)}${row.showcase ? "  [showcase]" : ""}`);
+      return 0;
+    }
+    if (action === "showcase") {
+      const { positional } = parseCommandArgs(rest);
+      const key = positional[0];
+      const mode = (positional[1] || "on").toLowerCase();
+      if (!key) {
+        console.error("错误：缺少 feed");
+        return 2;
+      }
+      if (!["on", "off", "enable", "disable", "true", "false", "1", "0"].includes(mode)) {
+        console.error("错误：用法 feeddrop feed showcase <key> [on|off]");
+        return 2;
+      }
+      const on = ["on", "enable", "true", "1"].includes(mode);
+      const row = await updateFeed(db, key, { showcase: on });
+      console.log(`${on ? "已设为 showcase" : "已取消 showcase"}：${row.name}（${row.id}）`);
       return 0;
     }
     if (action === "disable" || action === "enable") {
@@ -433,6 +459,24 @@ async function cmdIngest(root: string, args: string[]): Promise<number> {
     }
     throw err;
   }
+}
+
+async function cmdDemo(root: string, args: string[]): Promise<number> {
+  const action = args[0];
+  const rest = args.slice(1);
+  if (action !== "cleanup") {
+    console.error(`错误：未知 demo 操作 ${action || ""}（可用：cleanup）`);
+    return 2;
+  }
+  const { flags } = parseCommandArgs(rest, [], ["yes"]);
+  if (!flags.yes) {
+    console.error("错误：demo cleanup 会硬删除所有非 showcase 的客户端/令牌/feed/条目/缓存，请加 --yes 确认");
+    return 2;
+  }
+  const { db } = openDbForRoot(root);
+  const report = await cleanupDemoData(db);
+  console.log(JSON.stringify(report, null, 1));
+  return 0;
 }
 
 async function cmdDb(root: string, args: string[]): Promise<number> {
@@ -535,6 +579,8 @@ async function main(argv: string[]): Promise<number> {
         return await cmdFeed(root, rest);
       case "ingest":
         return await cmdIngest(root, rest);
+      case "demo":
+        return await cmdDemo(root, rest);
       case "db":
         return await cmdDb(root, rest);
       case "bootstrap-sql":

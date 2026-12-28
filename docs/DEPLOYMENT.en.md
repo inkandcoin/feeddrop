@@ -351,6 +351,7 @@ Then set `FD_BASE_URL=https://drop.example.com` and restart; cached feed links r
 | `FD_DB_PATH` | Node | `<root>/data/feeddrop.db` | SQLite file path |
 | `FD_HOST` / `FD_PORT` | Node | `127.0.0.1` / `8790` | Listen address/port; CLI `--host/--port` win |
 | `FD_QUIET` | Node | unset | Any non-empty value disables startup/request logs |
+| `FD_DEMO_MODE` | Workers / Node | unset | When `1`/`true`, `/` is the public read-only showcase page and `/demo` is always public; admin console stays at `/admin` and `/settings`; Workers cron cleanup also requires this flag |
 
 Workers bindings:
 
@@ -376,7 +377,8 @@ node dist/src/cli.js [--root DIR] <command>
 | `user set <name> [--password PW]` | Create/reset username and password (prompts twice without `--password`) |
 | `token list / add [label] / delete <id>` | Manage tokens (plaintext shown once) |
 | `client list / add <name> / rename <key> <name> / delete <key>` | Manage collector clients (`add` mints a token; `delete` revokes it and unassigns feeds) |
-| `feed list / add <name> [--client <key>] / disable <key> / enable <key> / delete <key> / status <key>` | Manage feeds; `add` is idempotent by name; delete keeps history; `status` prints latest entries |
+| `feed list / add <name> [--client <key>] [--showcase] / showcase <key> [on\|off] / disable <key> / enable <key> / delete <key> / status <key>` | Manage feeds; `add` is idempotent by name; `--showcase` / `feed showcase` marks a public read-only showcase feed; delete keeps history; `status` prints latest entries |
+| `demo cleanup --yes` | Hard-delete all non-showcase clients/tokens/feeds/entries/cache while preserving showcase feeds, their owning client/token, admin tokens, users, and meta |
 | `ingest <feed_id\|name> [--file FILE] [--drain] [--now ISO]` | Write JSON/JSONL directly (no HTTP); `--drain` processes `data/inbox/<source_id>/*.jsonl` |
 | `db backup <dest.sqlite>` | Consistent SQLite snapshot via `VACUUM INTO` (destination must not exist) |
 | `bootstrap-sql --user <name> --password PW` | Print SQL to initialize admin in Workers D1 |
@@ -446,6 +448,98 @@ Restore by creating a new D1 database and running `wrangler d1 execute <new-db> 
 4. `/api/settings` returns `spool` for the Settings page.
 
 Workers has no local filesystem, so there is no inbox or `/api/drain` (returns 501); use `POST /api/ingest` / `POST /api/ingest/<feed>`.
+
+---
+
+## Public Showcase / Demo Mode
+
+The demo deployment (`feeddrop-demo.inkandcoin.com`) uses a two-layer model:
+
+- **Showcase layer**: feeds marked `showcase=1` and their entries, permanently preserved across cleanup/reset and publicly readable;
+- **Visitor layer**: everything else (clients/tokens/feeds/entries), hard-deleted on cleanup;
+- Showcase content is pushed by a dedicated collector client through normal `/api/ingest`; no hardcoded seed content in code.
+
+### 1. Create the showcase collector client and token
+
+Sign in at `/admin` (or use CLI):
+
+```bash
+# Dedicated collector client; token is shown once — store it in the collector client
+feeddrop client add showcase-collector
+
+# Create a feed owned by that client and mark it showcase
+feeddrop feed add "Showcase Feed" --client showcase-collector --showcase
+```
+
+Toggle an existing feed any time:
+
+```bash
+feeddrop feed showcase "Showcase Feed" on    # or off
+feeddrop feed list                           # shows [showcase]
+```
+
+Or via admin API:
+
+```http
+POST /api/feeds
+Cookie: fd_session=...
+Content-Type: application/json
+
+{"name":"Showcase Feed","showcase":true}
+```
+
+Only admins (session or unlinked admin token) can set `showcase`; client tokens receive 403.
+
+### 2. Push from the collector client
+
+Use the client token with the normal ingest endpoint:
+
+```bash
+curl -X POST https://feeddrop-demo.inkandcoin.com/api/ingest/<feed_id> \
+  -H 'Authorization: Bearer <showcase-collector-token>' \
+  -H 'Content-Type: application/json' \
+  -d '{"url":"https://example.com/demo-1","title":"Sample Article","body_html":"<p>Body</p>"}'
+```
+
+You can also use `POST /api/ingest` with `{"channel":"Showcase Feed", ...}` (that feed must belong to this client). Re-pushing the same `(source, guid)` with unchanged content counts as duplicated; body updates keep the entry id.
+
+### 3. Public routes and admin
+
+The demo Worker sets `FD_DEMO_MODE=1`:
+
+| Path | Access |
+| --- | --- |
+| `/`, `/demo` | Public; lists `showcase=1` feeds with preview / Atom / JSON links |
+| `/feed/<showcase id>/` | Public read-only preview (`noindex`, strict CSP, `no-referrer`) |
+| `/u/<showcase id>.atom` / `.json` | Public read-only Atom / JSON Feed (`noindex`; ETag/304 caching retained) |
+| `/u/<non-showcase>`, `/u/all.*`, `/feed/<non-showcase>/`, `/client/*` | Existing auth unchanged (Workers needs token/session; Node machine endpoints keep loopback exemption) |
+| `/admin`, `/settings`, `/api/*` | Admin console/APIs; client tokens still rejected on admin APIs |
+
+Without `FD_DEMO_MODE`, `/` remains the original admin-gated page; only the extra `/demo` and showcase feed public routes are available, so existing deployments are unaffected.
+
+### 4. Cleanup / reset
+
+**Node (manual or external scheduled job):**
+
+```bash
+feeddrop demo cleanup --yes
+```
+
+**Cloudflare Workers (optional Cron Trigger):**
+
+The Worker exports a `scheduled` handler; add a Cron trigger to `wrangler.jsonc` and redeploy (`FD_DEMO_MODE` must be enabled):
+
+```jsonc
+"triggers": {
+  "crons": ["0 4 * * *"]   // daily cleanup at 04:00 UTC
+}
+```
+
+Cleanup rules (`src/demo.ts`):
+
+- Keeps: `users`, `meta`, all `showcase=1` feeds, their entries/latest/cache, clients owning showcase feeds plus their tokens, and tokens not linked to a client (e.g. admin CLI tokens);
+- Deletes: all non-showcase entries/latest_entries/feed_cache (`all` cache is always invalidated), non-showcase feeds, and clients not owning showcase feeds plus their tokens;
+- Does not restore deleted showcase feeds: mark showcase feeds before enabling cleanup/cron, otherwise they are treated as visitor data.
 
 ---
 

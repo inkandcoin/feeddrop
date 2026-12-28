@@ -6,3 +6,6 @@ FD_ADMIN_PASSWORD=dev-password-123
 FD_BASE_URL=http://127.0.0.1:8787
 # Optional:
 # FD_SESSION_SECRET=
+
+# Demo/showcase mode (public showcase at /, admin console at /admin):
+# FD_DEMO_MODE=1

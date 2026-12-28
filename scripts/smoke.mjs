@@ -75,7 +75,13 @@ ok(r.status === 200 && r.text.includes("login-form"), "GET /login page");
 r = await req("/base.css");
 ok(r.status === 200 && (r.headers.get("content-type") || "").includes("text/css"), "static /base.css");
 r = await req("/");
-ok(r.status === 303 && (r.headers.get("location") || "").startsWith("/login"), "unauthenticated / redirects to login");
+ok(
+  (r.status === 303 && (r.headers.get("location") || "").startsWith("/login")) ||
+    (r.status === 200 && r.text.includes("FeedDrop")),
+  "unauthenticated / is login redirect or public showcase",
+);
+r = await req("/admin");
+ok(r.status === 303 && (r.headers.get("location") || "").startsWith("/login"), "unauthenticated /admin redirects to login");
 r = await req("/api/feeds");
 ok(r.status === 401 && r.data?.login === "/login", "unauthenticated /api/feeds is 401 JSON");
 

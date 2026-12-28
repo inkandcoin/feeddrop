@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { validateSite } from "./site.ts";
+import { isTruthyFlag, validateSite } from "./site.ts";
 import type { SiteConfig } from "./types.ts";
 
 export interface NodeConfig {
@@ -16,6 +16,7 @@ export interface NodeConfig {
   sessionSecret: string;
   adminUser: string;
   adminPassword: string;
+  demoMode: boolean;
 }
 
 function looksLikeRoot(dir: string): boolean {
@@ -144,5 +145,6 @@ export function loadNodeConfig(opts: {
     sessionSecret: (env.FD_SESSION_SECRET || "").trim(),
     adminUser: (env.FD_ADMIN_USER || "").trim(),
     adminPassword: env.FD_ADMIN_PASSWORD || "",
+    demoMode: isTruthyFlag(env.FD_DEMO_MODE),
   };
 }

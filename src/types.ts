@@ -56,6 +56,7 @@ export interface FeedRow {
   created: string;
   disabled: number;
   last_push: string;
+  showcase: number;
 }
 
 export interface SiteConfig {

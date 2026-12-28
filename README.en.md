@@ -17,6 +17,7 @@ Collectors / Extensions ──POST /api/ingest──> FeedDrop ──/u/<id>.ato
 - **Security model**: PBKDF2-HMAC-SHA256 password hashing, SHA-256-only token storage, HMAC-signed session cookies (HttpOnly / SameSite=Lax / Secure behind HTTPS proxies). Node keeps the loopback-exempt machine endpoints; Workers has no loopback concept (all requests need credentials, documented). `/api/ingest` supports CORS.
 - **SQLite data model**: append-only `entries` history plus materialized `latest_entries`, with indexes for source filtering, daily windows, and latest `fetched` per id. Deleting a feed keeps history.
 - **Feed performance**: pre-render / lazy cache in `feed_cache`, `ETag` + `304`, `Cache-Control: private, max-age=60`. Up to 2000 entries per single feed and 300 entries for `/u/all.atom` to fit Workers free-tier CPU budgets.
+- **Public Showcase / Demo Mode**: setting `FD_DEMO_MODE=1` makes `/` (and `/demo`) a public read-only showcase; the admin console stays at `/admin` / `/settings`. Mark feeds with `showcase` via CLI/API to expose `/u/<id>.atom|json` and `/feed/<id>/` publicly; cleanup only removes non-showcase visitor data.
 - **Inbox Spool (Node only)**: drop `.jsonl` files into `data/inbox/<source_id>/`, drain via `feeddrop ingest <feed> --drain`, the Settings page, or `POST /api/drain`; files are renamed `.jsonl.done`. On Workers use HTTP `/api/ingest`.
 
 ## Architecture
@@ -115,6 +116,7 @@ npx wrangler deploy
 | `FD_ICON` | both | Absolute http(s) icon URL for feeds |
 | `FD_SESSION_SECRET` | optional | Session HMAC signing secret; otherwise generated into SQLite/D1 `meta` on first user creation |
 | `FD_ADMIN_USER` / `FD_ADMIN_PASSWORD` | both | Bootstrap admin: created on first request only when no user exists (Workers via secrets; Node via env; Node CLI `user set` recommended) |
+| `FD_DEMO_MODE` | both | When `1`/`true`, `/` becomes the public read-only showcase and admin console lives at `/admin`; `/demo` is always available. Unset keeps the default behavior |
 | `FD_ROOT` | Node | App/data root; auto-detected project root or compiled entry parent by default |
 | `FD_DB_PATH` | Node | SQLite file path; default `<root>/data/feeddrop.db` |
 | `FD_HOST` / `FD_PORT` | Node | Listen host/port (CLI `--host` / `--port` override; default 127.0.0.1:8790) |
@@ -129,8 +131,9 @@ node dist/src/cli.js [--root DIR] serve [--host HOST] [--port PORT]
 node dist/src/cli.js [--root DIR] user status|set <name> [--password PW]
 node dist/src/cli.js [--root DIR] token list|add [label]|delete <id>
 node dist/src/cli.js [--root DIR] client list|add <name>|rename <key> <name>|delete <key>
-node dist/src/cli.js [--root DIR] feed list|add <name> [--client <key>]|disable|enable|delete|status <key>
+node dist/src/cli.js [--root DIR] feed list|add <name> [--client <key>] [--showcase]|showcase <key> [on|off]|disable|enable|delete|status <key>
 node dist/src/cli.js [--root DIR] ingest <feed_id|name> [--file FILE] [--drain] [--now ISO]
+node dist/src/cli.js [--root DIR] demo cleanup --yes
 node dist/src/cli.js [--root DIR] db backup <dest.sqlite>
 node dist/src/cli.js bootstrap-sql --user <name> --password <pw>
 ```

@@ -351,6 +351,7 @@ drop.example.com {
 | `FD_DB_PATH` | Node | `<root>/data/feeddrop.db` | SQLite 文件路径 |
 | `FD_HOST` / `FD_PORT` | Node | `127.0.0.1` / `8790` | 监听地址/端口；CLI `--host/--port` 优先 |
 | `FD_QUIET` | Node | 未设置 | 任意非空值关闭启动/请求日志 |
+| `FD_DEMO_MODE` | Workers / Node | 未设置 | 设为 `1`/`true` 时 `/` 为公开只读 showcase 展示页，`/demo` 始终公开；管理后台在 `/admin` 与 `/settings`；Workers 的 cron 清理也要求开启此项 |
 
 > 推荐不设置 `FD_SESSION_SECRET`，由数据库保存随机密钥；多实例或需要外部固定密钥时再显式设置。
 
@@ -378,7 +379,8 @@ node dist/src/cli.js [--root DIR] <command>
 | `user set <name> [--password PW]` | 创建/重置用户名与口令（不给 `--password` 时交互输入两次） |
 | `token list / add [label] / delete <id>` | 管理访问令牌（明文只显示一次） |
 | `client list / add <name> / rename <key> <name> / delete <key>` | 管理采集客户端（add 同时生成令牌；delete 吊销其令牌并把 feed 置为无归属） |
-| `feed list / add <name> [--client <key>] / disable <key> / enable <key> / delete <key> / status <key>` | 管理 feed；`feed add` 同名幂等；删除保留历史日志；`status` 打印最新入库条目 |
+| `feed list / add <name> [--client <key>] [--showcase] / showcase <key> [on\|off] / disable <key> / enable <key> / delete <key> / status <key>` | 管理 feed；`feed add` 同名幂等；`--showcase` / `feed showcase` 标记公开只读展示源；删除保留历史日志；`status` 打印最新入库条目 |
+| `demo cleanup --yes` | 硬删除所有非 showcase 的客户端/令牌/feed/条目/缓存，保留 showcase feed、其拥有者客户端/令牌、管理员令牌、用户与 meta |
 | `ingest <feed_id\|name> [--file FILE] [--drain] [--now ISO]` | 直接把 JSON/JSONL 写入条目（不走 HTTP）；`--drain` 收取 `data/inbox/<source_id>/*.jsonl` |
 | `db backup <dest.sqlite>` | 用 `VACUUM INTO` 生成一致性的 SQLite 快照（目标文件须不存在） |
 | `bootstrap-sql --user <name> --password PW` | 输出用于 Workers D1 的管理员初始化 SQL |
@@ -448,6 +450,98 @@ npx wrangler d1 export feeddrop --remote --output feeddrop-backup.sql
 4. `/api/settings` 返回当前 `spool` 列表供设置页显示。
 
 Workers 端没有本地文件系统，没有 inbox 与 `/api/drain`（调用返回 501），请使用 `POST /api/ingest` / `POST /api/ingest/<feed>`。
+
+---
+
+## 公开示例展示（Showcase / Demo 模式）
+
+Demo 部署（`feeddrop-demo.inkandcoin.com`）使用「常驻展示层 + 可清理访客层」：
+
+- **展示层**：通过 `showcase=1` 标记的 feed 及其条目，清理/重置时永久保留，公开可读；
+- **访客层**：其他 clients/tokens/feeds/entries，清理时硬删除；
+- 展示内容由独立采集客户端通过正常 `/api/ingest` 推送，不在代码中硬编码种子数据。
+
+### 1. 创建专门推送 showcase 的客户端与 token
+
+登录管理后台 `/admin`（或 CLI）：
+
+```bash
+# 创建专用客户端，令牌只显示一次，保存到采集客户端配置里
+feeddrop client add showcase-collector
+
+# 创建 feed 并标记 showcase（归属该客户端，清理时会连同客户端/令牌保留）
+feeddrop feed add "Showcase Feed" --client showcase-collector --showcase
+```
+
+已有 feed 可随时切换：
+
+```bash
+feeddrop feed showcase "Showcase Feed" on    # 或 off
+feeddrop feed list                           # 显示 [showcase]
+```
+
+也可以管理员 API：
+
+```http
+POST /api/feeds
+Cookie: fd_session=...
+Content-Type: application/json
+
+{"name":"Showcase Feed","showcase":true}
+```
+
+只有管理员（会话或非客户端管理令牌）可以设置 `showcase`；客户端令牌调用会被拒绝（403）。
+
+### 2. 客户端推送
+
+采集客户端使用该客户端 token 正常推送（与普通 FeedDrop 客户端完全一致）：
+
+```bash
+curl -X POST https://feeddrop-demo.inkandcoin.com/api/ingest/<feed_id> \
+  -H 'Authorization: Bearer <showcase-collector-token>' \
+  -H 'Content-Type: application/json' \
+  -d '{"url":"https://example.com/demo-1","title":"示例文章","body_html":"<p>正文</p>"}'
+```
+
+也可以 `POST /api/ingest` + `{"channel":"Showcase Feed", ...}`（该 feed 必须归这个客户端所有）。重复推送同一 `(source, guid)` 内容不变会计入 duplicated；正文更新保留条目 id。
+
+### 3. 公开访问与后台
+
+当前 demo Worker 配置了 `FD_DEMO_MODE=1`：
+
+| 路径 | 访问权限 |
+| --- | --- |
+| `/`、`/demo` | 公开，展示所有 `showcase=1` feed 的只读列表与预览/Atom/JSON 链接 |
+| `/feed/<showcase id>/` | 公开只读预览（`noindex`、严格 CSP、`no-referrer`） |
+| `/u/<showcase id>.atom` / `.json` | 公开只读 Atom / JSON Feed（`noindex`，ETag/304 缓存保留） |
+| `/u/<非 showcase id>`、`/u/all.*`、`/feed/<非 showcase id>/`、`/client/*` | 维持原有鉴权（Workers 需 token/session；Node 机器接口回环免鉴权） |
+| `/admin`、`/settings`、`/api/*` | 管理后台/API，需管理员登录；`/api/settings` 等仍拒绝客户端令牌 |
+
+如果 `FD_DEMO_MODE` 未开启，`/` 仍是原来的管理首页（需登录），仅额外的 `/demo` 与 showcase feed 公开路由可用；不影响既有部署行为。
+
+### 4. 清理 / 重置
+
+**Node（手动或外部定时）**：
+
+```bash
+feeddrop demo cleanup --yes
+```
+
+**Cloudflare Workers（可选 Cron Trigger）**：
+
+Worker 已实现 `scheduled` 处理器；在 `wrangler.jsonc` 增加 Cron 后重新部署即可定期清理（`FD_DEMO_MODE` 必须为开启状态）：
+
+```jsonc
+"triggers": {
+  "crons": ["0 4 * * *"]   // 每天 UTC 04:00 清理访客数据
+}
+```
+
+清理规则（`src/demo.ts`）：
+
+- 保留：`users`、`meta`、所有 `showcase=1` 的 feed、这些 feed 的条目/最新物化/缓存、拥有 showcase feed 的客户端及其令牌、未绑定客户端的令牌（如管理员 CLI 令牌）；
+- 删除：所有非 showcase 的 entries/latest_entries/feed_cache（`all` 缓存无条件失效重建）、非 showcase feed、不拥有 showcase feed 的客户端及其令牌；
+- 不会恢复已删除的 showcase feed；重置前请确认展示 feed 已标记 `showcase`，否则会被当作访客数据清理。
 
 ---
 
