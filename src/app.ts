@@ -322,6 +322,22 @@ export function createApp(deps: AppDeps): Hono {
     });
   }
 
+  function entryPageResponse(
+    res: { feed: FeedRow; entry: import("./types.ts").Entry },
+    lang: string,
+  ): Response {
+    const recs = [composeEntry(res.entry)];
+    const date = res.entry.published.slice(0, 10);
+    const page = htmlPage(res.feed.name, `FeedDrop · ${date}`, recs, lang);
+    return htmlResponse(page, 200, {
+      "Content-Security-Policy":
+        "default-src 'none'; img-src * data:; media-src *; style-src 'unsafe-inline'; script-src 'none'; form-action 'none'; frame-src 'none'; base-uri 'none'",
+      "X-Content-Type-Options": "nosniff",
+      "X-Robots-Tag": "noindex, nofollow",
+      "Referrer-Policy": "no-referrer",
+    });
+  }
+
   async function buildFeedsJson(caller: Caller): Promise<Record<string, unknown>> {
     const own = caller.kind === "client" ? caller.id : null;
     const base = site.baseUrl || "";
@@ -876,17 +892,7 @@ export function createApp(deps: AppDeps): Hono {
       }
       try {
         const res = await feedEntryByKey(db, fid, key);
-        const recs = [composeEntry(res.entry)];
-        const lang = prefLang(c);
-        const date = res.entry.published.slice(0, 10);
-        const page = htmlPage(res.feed.name, `FeedDrop · ${date}`, recs, lang);
-        return htmlResponse(page, 200, {
-          "Content-Security-Policy":
-            "default-src 'none'; img-src * data:; media-src *; style-src 'unsafe-inline'; script-src 'none'; form-action 'none'; frame-src 'none'; base-uri 'none'",
-          "X-Content-Type-Options": "nosniff",
-          "X-Robots-Tag": "noindex, nofollow",
-          "Referrer-Policy": "no-referrer",
-        });
+        return entryPageResponse(res, prefLang(c));
       } catch (err) {
         if (err instanceof PushError) return json(c, { error: err.message }, 404);
         throw err;
@@ -914,13 +920,12 @@ export function createApp(deps: AppDeps): Hono {
         [feedRow.id, dateParam, `%-${dateParam}`, `%_${dateParam}`],
       );
       if (hit) {
-        return new Response(null, {
-          status: 302,
-          headers: {
-            Location: `/feed/${encodeURIComponent(feedRow.id)}/entry/${encodeURIComponent(hit.guid)}/`,
-            "Cache-Control": "no-store",
-          },
-        });
+        try {
+          const res = await feedEntryByKey(db, feedRow.id, hit.guid);
+          return entryPageResponse(res, prefLang(c));
+        } catch (err) {
+          if (!(err instanceof PushError)) throw err;
+        }
       }
     }
     let title: string;

@@ -582,12 +582,7 @@ test("demo showcase: public read-only feeds and admin protection", async () => {
       headers: sess,
     });
     assert.equal(daily.status, 200);
-    const dateRedirect = await req(`${srv.base}/feed/${showId}/?date=2026-12-29`, {
-      headers: ext,
-    });
-    assert.equal(dateRedirect.status, 302);
-    assert.equal(dateRedirect.headers.get("location"), `/feed/${showId}/entry/daily-2026-12-29/`);
-    const datePage = await req(`${srv.base}${dateRedirect.headers.get("location")}`, {
+    const datePage = await req(`${srv.base}/feed/${showId}/?date=2026-12-29`, {
       headers: ext,
     });
     assert.equal(datePage.status, 200);
