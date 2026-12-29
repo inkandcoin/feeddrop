@@ -245,14 +245,24 @@ test("url change updates the same id even when title and body are unchanged", as
   await withDb(async (db) => {
     await accept(
       SID,
-      { url: "https://e.com/old-url", title: "Same", body_html: "<p>same body</p>" },
+      {
+        guid: "stable-1",
+        url: "https://e.com/old-url",
+        title: "Same",
+        body_html: "<p>same body</p>",
+      },
       db,
       { now: NOW },
     );
     const first = await db.first<{ id: string }>("SELECT id FROM latest_entries WHERE source = ?", [SID]);
     const rep = await accept(
       SID,
-      { url: "https://e.com/new-url", title: "Same", body_html: "<p>same body</p>" },
+      {
+        guid: "stable-1",
+        url: "https://e.com/new-url",
+        title: "Same",
+        body_html: "<p>same body</p>",
+      },
       db,
       { now: NOW },
     );
@@ -266,7 +276,12 @@ test("url change updates the same id even when title and body are unchanged", as
     // Same url now deduplicates.
     const again = await accept(
       SID,
-      { url: "https://e.com/new-url", title: "Same", body_html: "<p>same body</p>" },
+      {
+        guid: "stable-1",
+        url: "https://e.com/new-url",
+        title: "Same",
+        body_html: "<p>same body</p>",
+      },
       db,
       { now: NOW },
     );
