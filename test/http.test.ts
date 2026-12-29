@@ -560,6 +560,15 @@ test("demo showcase: public read-only feeds and admin protection", async () => {
     assert.ok((page.headers.get("content-security-policy") || "").includes("script-src 'none'"));
     assert.equal(page.headers.get("referrer-policy"), "no-referrer");
     assert.equal(page.headers.get("x-robots-tag"), "noindex, nofollow");
+    const entryPage = await req(
+      `${srv.base}/feed/${showId}/entry/${encodeURIComponent(`https://example.com/${showId}`)}/`,
+      { headers: ext },
+    );
+    assert.equal(entryPage.status, 200);
+    assert.ok(entryPage.text.includes(`Entry ${showId}`));
+    assert.equal(entryPage.headers.get("referrer-policy"), "no-referrer");
+    const missingEntry = await req(`${srv.base}/feed/${showId}/entry/nope/`, { headers: ext });
+    assert.equal(missingEntry.status, 404);
 
     // Landing now lists the showcase feed; normal feed remains protected.
     const demo2 = await req(`${srv.base}/demo`);
@@ -569,6 +578,11 @@ test("demo showcase: public read-only feeds and admin protection", async () => {
     assert.equal(privAtom.status, 401);
     const privPage = await req(`${srv.base}/feed/${privId}/`, { headers: ext });
     assert.equal(privPage.status, 303);
+    const privEntryPage = await req(
+      `${srv.base}/feed/${privId}/entry/${encodeURIComponent(`https://example.com/${privId}`)}/`,
+      { headers: ext },
+    );
+    assert.equal(privEntryPage.status, 303);
     const allAtom = await req(`${srv.base}/u/all.atom`, { headers: ext });
     assert.equal(allAtom.status, 401);
 

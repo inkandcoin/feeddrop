@@ -67,7 +67,7 @@ FD_BASE_URL=https://drop.example.com node dist/src/cli.js serve --host 127.0.0.1
 ## Showcase / Demo Mode
 
 - Feeds marked `showcase=1` and their entries are the permanent showcase layer; cleanup hard-deletes everything else (visitor clients/tokens/feeds/entries).
-- With `FD_DEMO_MODE=1`: `/` and `/demo` list showcase feeds publicly; showcase feeds expose `/feed/<id>/`, `/u/<id>.atom|json` (`noindex`, strict CSP, `no-referrer`); other feeds, `/u/all.atom`, and `/client/*` keep auth; admin stays at `/admin`, `/settings`.
+- With `FD_DEMO_MODE=1`: `/` and `/demo` list showcase feeds publicly; showcase feeds expose `/feed/<id>/`, per-entry pages `/feed/<id>/entry/<guid or entry id>/`, `/u/<id>.atom|json` (`noindex`, strict CSP, `no-referrer`); other feeds, `/u/all.atom`, and `/client/*` keep auth; admin stays at `/admin`, `/settings`.
 - Only admins can set `showcase`; client tokens get 403.
 - Setup: admin creates a dedicated client/token and a feed owned by it, then marks showcase (`POST /api/feeds {"id":"...","showcase":true}`; Node CLI: `feed showcase <key> on` or `feed add <name> --client <key> --showcase`). The client pushes via `POST /api/ingest/<feed_id>`.
 - Cleanup: Node `feeddrop demo cleanup --yes`; Workers add `"triggers": {"crons": ["0 4 * * *"]}` to `wrangler.jsonc` to enable the `scheduled` cleanup (requires `FD_DEMO_MODE=1`, mark showcase first). Keeps users/meta, showcase feeds + entries/cache, their owning client/token, and unlinked tokens; deleted showcase feeds are not restored.

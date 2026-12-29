@@ -22,6 +22,7 @@ import {
   deleteFeed,
   feedByChannel,
   feedEntries,
+  feedEntryByKey,
   feedsPublic as publicFeeds,
   getFeedPayload,
   ingestUrl,
@@ -857,6 +858,40 @@ export function createApp(deps: AppDeps): Hono {
 
   app.get("/feed/*", async (c) => {
     const p = pathname(c);
+    const rawRest = p.slice("/feed/".length);
+    const entryMatch = /^([^/]+)\/entry\/(.+?)\/?$/.exec(rawRest);
+    if (entryMatch) {
+      const fid = decodeComponent(entryMatch[1] ?? "");
+      const key = decodeComponent(entryMatch[2] ?? "");
+      let showcaseFeed = false;
+      try {
+        const row = await resolveFeed(db, fid);
+        showcaseFeed = Number(row.showcase) === 1;
+      } catch (err) {
+        if (!(err instanceof PushError)) throw err;
+      }
+      if (!showcaseFeed) {
+        const g = await gate(c, "console");
+        if (!g.ok) return g.response;
+      }
+      try {
+        const res = await feedEntryByKey(db, fid, key);
+        const recs = [composeEntry(res.entry)];
+        const lang = prefLang(c);
+        const date = res.entry.published.slice(0, 10);
+        const page = htmlPage(res.feed.name, `FeedDrop · ${date}`, recs, lang);
+        return htmlResponse(page, 200, {
+          "Content-Security-Policy":
+            "default-src 'none'; img-src * data:; media-src *; style-src 'unsafe-inline'; script-src 'none'; form-action 'none'; frame-src 'none'; base-uri 'none'",
+          "X-Content-Type-Options": "nosniff",
+          "X-Robots-Tag": "noindex, nofollow",
+          "Referrer-Policy": "no-referrer",
+        });
+      } catch (err) {
+        if (err instanceof PushError) return json(c, { error: err.message }, 404);
+        throw err;
+      }
+    }
     const fid = decodeComponent(p.slice("/feed/".length).replace(/^\/+|\/+$/g, ""));
     let showcaseFeed = false;
     try {

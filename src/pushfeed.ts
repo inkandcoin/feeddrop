@@ -445,6 +445,36 @@ function rowToEntry(row: {
   };
 }
 
+export async function feedEntryByKey(
+  db: Db,
+  fid: string,
+  key: string,
+): Promise<{ feed: FeedRow; entry: Entry }> {
+  const feedRow = await resolveFeed(db, fid);
+  const row = await db.first<{
+    id: string;
+    source: string;
+    url: string;
+    title: string;
+    body: string;
+    lang: string;
+    published: string;
+    fetched: string;
+    author: string;
+    guid: string;
+    kind: string;
+    updated: string | null;
+  }>(
+    `SELECT id, source, url, title, body, lang, published, fetched, author, guid, kind, updated
+     FROM latest_entries
+     WHERE source = ? AND (id = ? OR guid = ?)
+     ORDER BY fetched DESC LIMIT 1`,
+    [feedRow.id, key, key],
+  );
+  if (!row) throw new PushError(`没有这个条目：${key}`);
+  return { feed: feedRow, entry: rowToEntry(row) };
+}
+
 export async function feedEntries(
   db: Db,
   fid: string,

@@ -67,7 +67,7 @@ FD_BASE_URL=https://drop.example.com node dist/src/cli.js serve --host 127.0.0.1
 ## Showcase / Demo 模式
 
 - `showcase=1` 的 feed 及其条目为常驻展示层，清理时保留；其他 clients/tokens/feeds/entries 会被清理硬删。
-- 开启 `FD_DEMO_MODE=1` 后：`/`、`/demo` 公开列出 showcase feeds；showcase feed 公开 `/feed/<id>/`、`/u/<id>.atom|json`（`noindex`、严格 CSP、`no-referrer`）；其他 feed、`/u/all.atom`、`/client/*` 保持鉴权；管理后台在 `/admin`、`/settings`。
+- 开启 `FD_DEMO_MODE=1` 后：`/`、`/demo` 公开列出 showcase feeds；showcase feed 公开 `/feed/<id>/`、单条永久页 `/feed/<id>/entry/<guid 或条目 id>/`、`/u/<id>.atom|json`（`noindex`、严格 CSP、`no-referrer`）；其他 feed、`/u/all.atom`、`/client/*` 保持鉴权；管理后台在 `/admin`、`/settings`。
 - 只有管理员能设置 `showcase`；客户端 token 会被拒绝（403）。
 - 准备：管理员创建专用 client/token 和归其所有的 feed，再标记 showcase（`POST /api/feeds {"id":"...","showcase":true}`；Node CLI：`feed showcase <key> on` 或 `feed add <name> --client <key> --showcase`）。客户端用该 token 正常 `POST /api/ingest/<feed_id>`。
 - 清理：Node 执行 `feeddrop demo cleanup --yes`；Workers 可在 `wrangler.jsonc` 添加 `"triggers": {"crons": ["0 4 * * *"]}` 启用 `scheduled` 清理（需 `FD_DEMO_MODE=1`，先标记 showcase）。保留 users/meta、showcase feeds 及条目/缓存、其所属客户端/token、未绑定客户端的 token；不恢复已删除的 showcase feed。
