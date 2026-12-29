@@ -517,6 +517,10 @@ The demo Worker sets `FD_DEMO_MODE=1`:
 
 Without `FD_DEMO_MODE`, `/` remains the original admin-gated page; only the extra `/demo` and showcase feed public routes are available, so existing deployments are unaffected.
 
+### Minimal prompt for a pushing agent (copyable)
+
+> You are responsible for pushing content to the FeedDrop demo showcase. Read env vars `FEEDDROP_BASE_URL`, `FEEDDROP_TOKEN`, `FEEDDROP_FEED_ID`; only call `POST /api/ingest/$FEEDDROP_FEED_ID` (`Authorization: Bearer $FEEDDROP_TOKEN`) and `GET` the same path to verify. Do not call admin APIs, change config, create/delete feeds, or print the token. Each JSON item may only use whitelisted fields `guid,url,title,body_html,body,text,published,author,lang,kind` (`url` and one body field are required; keep `guid` stable; `kind` is `article|excerpt|note|thread|video|podcast`; batch 1–20 items). Handle responses: `200` ok; `207` inspect `rejected` and fix failed rows; `400` check payload/feed; `401/403` stop and report; retry `5xx`/network errors at most twice with backoff. Then verify with `GET /api/ingest/$FEEDDROP_FEED_ID` and public `/u/<feed_id>.atom`, and report accepted/updated/duplicated/rejected plus preview links.
+
 ### 4. Cleanup / reset
 
 **Node (manual or external scheduled job):**

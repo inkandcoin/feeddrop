@@ -519,6 +519,10 @@ curl -X POST https://feeddrop-demo.inkandcoin.com/api/ingest/<feed_id> \
 
 如果 `FD_DEMO_MODE` 未开启，`/` 仍是原来的管理首页（需登录），仅额外的 `/demo` 与 showcase feed 公开路由可用；不影响既有部署行为。
 
+### 给推送 Agent 的最小指令（可复制）
+
+> 你负责向 FeedDrop demo showcase 推送内容。读取环境变量 `FEEDDROP_BASE_URL`、`FEEDDROP_TOKEN`、`FEEDDROP_FEED_ID`；只调用 `POST /api/ingest/$FEEDDROP_FEED_ID`（`Authorization: Bearer $FEEDDROP_TOKEN`）和 `GET` 同路径做校验；不要调用管理员接口、不改配置、不创建/删除 feed、不打印 token。每条 JSON 只含白名单字段 `guid,url,title,body_html,body,text,published,author,lang,kind`（`url` 和正文至少一个必填；`guid` 保持稳定；`kind` 为 `article|excerpt|note|thread|video|podcast`；批量 1–20 条）。按响应处理：`200` 成功；`207` 查看 `rejected` 修正失败条目；`400` 检查载荷/feed；`401/403` 停止并报告；`5xx`/网络错误退避重试最多 2 次。完成后用 `GET /api/ingest/$FEEDDROP_FEED_ID` 和公开 `/u/<feed_id>.atom` 校验，汇报 accepted/updated/duplicated/rejected 与预览链接。
+
 ### 4. 清理 / 重置
 
 **Node（手动或外部定时）**：
