@@ -153,18 +153,18 @@ export async function clientsPublic(db: Db): Promise<
 export async function feeds(db: Db, clientId?: string | null): Promise<FeedRow[]> {
   if (clientId === undefined || clientId === null) {
     return db.all<FeedRow>(
-      "SELECT id, name, client, created, disabled, last_push FROM feeds ORDER BY rowid ASC",
+      "SELECT id, name, client, created, disabled, last_push, showcase FROM feeds ORDER BY rowid ASC",
     );
   }
   return db.all<FeedRow>(
-    "SELECT id, name, client, created, disabled, last_push FROM feeds WHERE client = ? ORDER BY rowid ASC",
+    "SELECT id, name, client, created, disabled, last_push, showcase FROM feeds WHERE client = ? ORDER BY rowid ASC",
     [clientId],
   );
 }
 
 export async function feed(db: Db, fid: string): Promise<FeedRow | null> {
   return db.first<FeedRow>(
-    "SELECT id, name, client, created, disabled, last_push FROM feeds WHERE id = ?",
+    "SELECT id, name, client, created, disabled, last_push, showcase FROM feeds WHERE id = ?",
     [fid],
   );
 }
@@ -174,7 +174,7 @@ export async function resolveFeed(db: Db, key: string): Promise<FeedRow> {
   let row = await feed(db, k);
   if (!row) {
     row = await db.first<FeedRow>(
-      "SELECT id, name, client, created, disabled, last_push FROM feeds WHERE lower(name) = lower(?) ORDER BY rowid ASC LIMIT 1",
+      "SELECT id, name, client, created, disabled, last_push, showcase FROM feeds WHERE lower(name) = lower(?) ORDER BY rowid ASC LIMIT 1",
       [k],
     );
   }
@@ -189,6 +189,7 @@ export async function createFeed(
   db: Db,
   name: string,
   clientId = "",
+  showcase = false,
 ): Promise<{ row: FeedRow; created: boolean }> {
   const rows = await feeds(db);
   const want = cleanName(name);
@@ -211,11 +212,12 @@ export async function createFeed(
     created: nowIsoSeconds(),
     disabled: 0,
     last_push: "",
+    showcase: showcase ? 1 : 0,
   };
   try {
     await db.run(
-      "INSERT INTO feeds (id, name, client, created, disabled, last_push) VALUES (?, ?, ?, ?, 0, '')",
-      [row.id, row.name, row.client, row.created],
+      "INSERT INTO feeds (id, name, client, created, disabled, last_push, showcase) VALUES (?, ?, ?, ?, 0, '', ?)",
+      [row.id, row.name, row.client, row.created, row.showcase],
     );
   } catch (err) {
     if (/UNIQUE|constraint/i.test(String((err as Error).message))) {
@@ -229,18 +231,27 @@ export async function createFeed(
 export async function updateFeed(
   db: Db,
   key: string,
-  fields: { name?: string; disabled?: boolean },
+  fields: { name?: string; disabled?: boolean; showcase?: boolean },
 ): Promise<FeedRow> {
-  const unknown = Object.keys(fields).filter((k) => k !== "name" && k !== "disabled");
+  const unknown = Object.keys(fields).filter(
+    (k) => k !== "name" && k !== "disabled" && k !== "showcase",
+  );
   if (unknown.length) throw new PushError(`feed 改不了这些：${pyList(unknown.sort())}`);
   const rows = await feeds(db);
   const row = await resolveFeed(db, key);
   let name = row.name;
   let disabled = Number(row.disabled) ? 1 : 0;
+  let showcase = Number(row.showcase) ? 1 : 0;
   if ("name" in fields) name = checkName(fields.name ?? "", rows, row.id);
   if ("disabled" in fields) disabled = fields.disabled ? 1 : 0;
+  if ("showcase" in fields) showcase = fields.showcase ? 1 : 0;
   try {
-    await db.run("UPDATE feeds SET name = ?, disabled = ? WHERE id = ?", [name, disabled, row.id]);
+    await db.run("UPDATE feeds SET name = ?, disabled = ?, showcase = ? WHERE id = ?", [
+      name,
+      disabled,
+      showcase,
+      row.id,
+    ]);
   } catch (err) {
     if (/UNIQUE|constraint/i.test(String((err as Error).message))) {
       throw new PushError(`已经有一个叫「${name}」的了`);
@@ -248,7 +259,7 @@ export async function updateFeed(
     throw err;
   }
   await db.run("DELETE FROM feed_cache WHERE feed_key = ?", [row.id]);
-  return { ...row, name, disabled };
+  return { ...row, name, disabled, showcase };
 }
 
 export async function deleteFeed(db: Db, key: string): Promise<boolean> {
@@ -316,6 +327,7 @@ export interface PublicFeed {
   name: string;
   client: string;
   disabled: boolean;
+  showcase: boolean;
   created: string;
   last_push: string;
   ingest: string;
@@ -385,6 +397,7 @@ export async function feedsPublic(
       name: r.name,
       client: r.client || "",
       disabled: Boolean(r.disabled),
+      showcase: Boolean(r.showcase),
       created: r.created || "",
       last_push: r.last_push || "",
       ingest: ingestUrl(r, base),
@@ -430,6 +443,36 @@ function rowToEntry(row: {
     kind: row.kind,
     updated: row.updated ?? null,
   };
+}
+
+export async function feedEntryByKey(
+  db: Db,
+  fid: string,
+  key: string,
+): Promise<{ feed: FeedRow; entry: Entry }> {
+  const feedRow = await resolveFeed(db, fid);
+  const row = await db.first<{
+    id: string;
+    source: string;
+    url: string;
+    title: string;
+    body: string;
+    lang: string;
+    published: string;
+    fetched: string;
+    author: string;
+    guid: string;
+    kind: string;
+    updated: string | null;
+  }>(
+    `SELECT id, source, url, title, body, lang, published, fetched, author, guid, kind, updated
+     FROM latest_entries
+     WHERE source = ? AND (id = ? OR guid = ?)
+     ORDER BY fetched DESC LIMIT 1`,
+    [feedRow.id, key, key],
+  );
+  if (!row) throw new PushError(`没有这个条目：${key}`);
+  return { feed: feedRow, entry: rowToEntry(row) };
 }
 
 export async function feedEntries(

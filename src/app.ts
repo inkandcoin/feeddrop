@@ -22,6 +22,7 @@ import {
   deleteFeed,
   feedByChannel,
   feedEntries,
+  feedEntryByKey,
   feedsPublic as publicFeeds,
   getFeedPayload,
   ingestUrl,
@@ -33,11 +34,11 @@ import {
   touch,
   updateFeed,
 } from "./pushfeed.ts";
-import { clientPageHtml, noUserPageHtml } from "./templates.ts";
+import { clientPageHtml, noUserPageHtml, showcasePageHtml } from "./templates.ts";
 import type { AssetLoader, Db, FeedRow, Runtime, SiteConfig, SpoolService, TokenRow } from "./types.ts";
 
 export const MAX_BODY = 16 * 1024 * 1024;
-export const PUSH_PAGE_LIMIT = 20;
+export const PUSH_PAGE_LIMIT = 500;
 
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -57,6 +58,7 @@ export interface AppDeps {
   bootstrap?: { user?: string; password?: string };
   quiet?: boolean;
   noUserMessage?: string;
+  demoMode?: boolean;
 }
 
 interface Caller {
@@ -213,6 +215,7 @@ export function createApp(deps: AppDeps): Hono {
   const { db, site, runtime, assets } = deps;
   const sessionSecret = deps.sessionSecret || "";
   const noUserMessage = deps.noUserMessage || NOUSER_MSG;
+  const demoMode = Boolean(deps.demoMode);
   const app = new Hono();
   const throttle = new Throttle();
   let bootstrapPromise: Promise<void> | null = null;
@@ -302,6 +305,37 @@ export function createApp(deps: AppDeps): Hono {
   function ensureAdmin(c: Context, g: GateOk): Response | null {
     if (!g.admin) return json(c, { error: "这个令牌只属于采集客户端，不能管理后台" }, 403);
     return null;
+  }
+
+  async function showcaseResponse(c: Context): Promise<Response> {
+    const base = site.baseUrl || runtime.origin(c);
+    const feeds = (await publicFeeds(db, site, base, null))
+      .filter((f) => f.showcase)
+      .sort((a, b) => (a.created || "").localeCompare(b.created || ""));
+    const page = showcasePageHtml(feeds, prefLang(c));
+    return htmlResponse(page, 200, {
+      "Content-Security-Policy":
+        "default-src 'none'; img-src * data:; media-src *; style-src 'unsafe-inline'; script-src 'none'; form-action 'none'; frame-src 'none'; base-uri 'none'",
+      "X-Content-Type-Options": "nosniff",
+      "X-Robots-Tag": "noindex, nofollow",
+      "Referrer-Policy": "no-referrer",
+    });
+  }
+
+  function entryPageResponse(
+    res: { feed: FeedRow; entry: import("./types.ts").Entry },
+    lang: string,
+  ): Response {
+    const recs = [composeEntry(res.entry)];
+    const date = res.entry.published.slice(0, 10);
+    const page = htmlPage(res.feed.name, `FeedDrop · ${date}`, recs, lang);
+    return htmlResponse(page, 200, {
+      "Content-Security-Policy":
+        "default-src 'none'; img-src * data:; media-src *; style-src 'unsafe-inline'; script-src 'none'; form-action 'none'; frame-src 'none'; base-uri 'none'",
+      "X-Content-Type-Options": "nosniff",
+      "X-Robots-Tag": "noindex, nofollow",
+      "Referrer-Policy": "no-referrer",
+    });
   }
 
   async function buildFeedsJson(caller: Caller): Promise<Record<string, unknown>> {
@@ -439,17 +473,20 @@ export function createApp(deps: AppDeps): Hono {
     app.get(p, (c) => serveAsset(c, p, MIME[ext]));
   }
 
-  // ---------------------------------------------------------------- gated pages
+  // ---------------------------------------------------------------- public showcase / gated pages
+  const serveAdminIndex = async (c: Context) => {
+    const g = await gate(c, "console");
+    if (!g.ok) return g.response;
+    return serveAsset(c, "/index.html", MIME[".html"]);
+  };
   app.get("/", async (c) => {
-    const g = await gate(c, "console");
-    if (!g.ok) return g.response;
-    return serveAsset(c, "/index.html", MIME[".html"]);
+    if (demoMode) return showcaseResponse(c);
+    return serveAdminIndex(c);
   });
-  app.get("/index.html", async (c) => {
-    const g = await gate(c, "console");
-    if (!g.ok) return g.response;
-    return serveAsset(c, "/index.html", MIME[".html"]);
-  });
+  app.get("/demo", (c) => showcaseResponse(c));
+  app.get("/admin", serveAdminIndex);
+  app.get("/admin/", serveAdminIndex);
+  app.get("/index.html", serveAdminIndex);
   app.get("/settings", async (c) => {
     const g = await gate(c, "console");
     if (!g.ok) return g.response;
@@ -692,16 +729,26 @@ export function createApp(deps: AppDeps): Hono {
       if (body.id) {
         const row = await resolveFeed(db, pyStr(body.id));
         ownFeed(row);
-        const fields: { name?: string; disabled?: boolean } = {};
+        const fields: { name?: string; disabled?: boolean; showcase?: boolean } = {};
         if ("name" in body) fields.name = pyStr(body.name);
         if ("disabled" in body) fields.disabled = Boolean(body.disabled);
+        if ("showcase" in body) {
+          if (!g.admin) {
+            return json(c, { error: "只有管理员可以修改 showcase 标记" }, 403);
+          }
+          fields.showcase = Boolean(body.showcase);
+        }
         const updated = await updateFeed(db, row.id, fields);
         return json(c, { ok: true, feed: updated, ...(await buildFeedsJson(g.caller)) });
+      }
+      if (body.showcase && !g.admin) {
+        return json(c, { error: "只有管理员可以创建 showcase feed" }, 403);
       }
       const { row, created } = await createFeed(
         db,
         pyStr(body.name ?? ""),
         kind === "client" ? cid : "",
+        g.admin && Boolean(body.showcase),
       );
       return json(c, {
         ok: true,
@@ -826,10 +873,61 @@ export function createApp(deps: AppDeps): Hono {
   });
 
   app.get("/feed/*", async (c) => {
-    const g = await gate(c, "console");
-    if (!g.ok) return g.response;
     const p = pathname(c);
+    const rawRest = p.slice("/feed/".length);
+    const entryMatch = /^([^/]+)\/entry\/(.+?)\/?$/.exec(rawRest);
+    if (entryMatch) {
+      const fid = decodeComponent(entryMatch[1] ?? "");
+      const key = decodeComponent(entryMatch[2] ?? "");
+      let showcaseFeed = false;
+      try {
+        const row = await resolveFeed(db, fid);
+        showcaseFeed = Number(row.showcase) === 1;
+      } catch (err) {
+        if (!(err instanceof PushError)) throw err;
+      }
+      if (!showcaseFeed) {
+        const g = await gate(c, "console");
+        if (!g.ok) return g.response;
+      }
+      try {
+        const res = await feedEntryByKey(db, fid, key);
+        return entryPageResponse(res, prefLang(c));
+      } catch (err) {
+        if (err instanceof PushError) return json(c, { error: err.message }, 404);
+        throw err;
+      }
+    }
     const fid = decodeComponent(p.slice("/feed/".length).replace(/^\/+|\/+$/g, ""));
+    let showcaseFeed = false;
+    let feedRow: FeedRow | null = null;
+    try {
+      feedRow = await resolveFeed(db, fid);
+      showcaseFeed = Number(feedRow.showcase) === 1;
+    } catch (err) {
+      if (!(err instanceof PushError)) throw err;
+    }
+    if (!showcaseFeed) {
+      const g = await gate(c, "console");
+      if (!g.ok) return g.response;
+    }
+    const dateParam = new URL(c.req.url).searchParams.get("date")?.trim();
+    if (dateParam && feedRow) {
+      const hit = await db.first<{ guid: string }>(
+        `SELECT guid FROM latest_entries
+         WHERE source = ? AND (guid = ? OR guid LIKE ? OR guid LIKE ?)
+         ORDER BY fetched DESC LIMIT 1`,
+        [feedRow.id, dateParam, `%-${dateParam}`, `%_${dateParam}`],
+      );
+      if (hit) {
+        try {
+          const res = await feedEntryByKey(db, feedRow.id, hit.guid);
+          return entryPageResponse(res, prefLang(c));
+        } catch (err) {
+          if (!(err instanceof PushError)) throw err;
+        }
+      }
+    }
     let title: string;
     let entries;
     try {
@@ -850,14 +948,14 @@ export function createApp(deps: AppDeps): Hono {
     const page = htmlPage(title, sub, recs, lang);
     return htmlResponse(page, 200, {
       "Content-Security-Policy":
-        "default-src 'none'; img-src * data:; media-src *; style-src 'unsafe-inline'; script-src 'none'",
+        "default-src 'none'; img-src * data:; media-src *; style-src 'unsafe-inline'; script-src 'none'; form-action 'none'; frame-src 'none'; base-uri 'none'",
       "X-Content-Type-Options": "nosniff",
+      "X-Robots-Tag": "noindex, nofollow",
+      "Referrer-Policy": "no-referrer",
     });
   });
 
   app.get("/u/*", async (c) => {
-    const g = await gate(c, "machine");
-    if (!g.ok) return g.response;
     const p = pathname(c);
     let format: "atom" | "json" | null = null;
     let suffix = "";
@@ -868,8 +966,26 @@ export function createApp(deps: AppDeps): Hono {
       format = "json";
       suffix = ".json";
     }
-    if (!format) return json(c, { error: "not found" }, 404);
+    if (!format) {
+      const g = await gate(c, "machine");
+      if (!g.ok) return g.response;
+      return json(c, { error: "not found" }, 404);
+    }
     const fid = decodeComponent(p.slice("/u/".length, p.length - suffix.length).replace(/^\/+|\/+$/g, ""));
+    let showcaseFeed = false;
+    if (fid !== "all") {
+      try {
+        const row = await resolveFeed(db, fid);
+        showcaseFeed = Number(row.showcase) === 1;
+      } catch (err) {
+        if (!(err instanceof PushError)) throw err;
+      }
+    }
+    let g: GateResult | null = null;
+    if (!showcaseFeed) {
+      g = await gate(c, "machine");
+      if (!g.ok) return g.response;
+    }
     const base = site.baseUrl || runtime.origin(c);
     let payload;
     try {
@@ -885,10 +1001,13 @@ export function createApp(deps: AppDeps): Hono {
         .split(",")
         .map((x) => x.trim())
         .includes(payload.etag);
+    const extraHeaders: Record<string, string> = showcaseFeed
+      ? { "X-Robots-Tag": "noindex, nofollow" }
+      : {};
     if (matched) {
       return new Response(null, {
         status: 304,
-        headers: { ETag: payload.etag, "Cache-Control": "private, max-age=60" },
+        headers: { ETag: payload.etag, "Cache-Control": "private, max-age=60", ...extraHeaders },
       });
     }
     void g;
@@ -898,6 +1017,7 @@ export function createApp(deps: AppDeps): Hono {
         "Content-Type": payload.contentType,
         ETag: payload.etag,
         "Cache-Control": "private, max-age=60",
+        ...extraHeaders,
       },
     });
   });

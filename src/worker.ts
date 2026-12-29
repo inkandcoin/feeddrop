@@ -3,7 +3,8 @@
 import type { Hono } from "hono";
 import { createApp } from "./app.ts";
 import { d1Db, type D1DatabaseLike } from "./adapter/d1.ts";
-import { siteFromEnv, type WorkerEnvLike } from "./site.ts";
+import { isTruthyFlag, siteFromEnv, type WorkerEnvLike } from "./site.ts";
+import { cleanupDemoData } from "./demo.ts";
 import type { AssetLoader, Runtime } from "./types.ts";
 
 export interface Env extends WorkerEnvLike {
@@ -62,6 +63,7 @@ function getApp(env: Env): Hono {
       password: env.FD_ADMIN_PASSWORD,
     },
     noUserMessage: WORKER_NOUSER_MSG,
+    demoMode: isTruthyFlag(env.FD_DEMO_MODE),
   });
   cached = { db: env.DB, app };
   return app;
@@ -80,5 +82,13 @@ export default {
         },
       );
     }
+  },
+
+  // Runs only when a Cron Trigger is configured (see docs/DEPLOYMENT.md).
+  async scheduled(_controller: unknown, env: Env, _ctx: unknown): Promise<void> {
+    if (!isTruthyFlag(env.FD_DEMO_MODE)) return;
+    const db = d1Db(env.DB);
+    const report = await cleanupDemoData(db);
+    console.log(`[demo] cleanup ${JSON.stringify(report)}`);
   },
 };

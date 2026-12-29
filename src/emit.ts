@@ -86,10 +86,17 @@ export interface ComposedEntry {
   kind: string;
   cjk: number;
   words: number;
+  anchors: string[];
 }
 
 export function composeEntry(entry: Entry): ComposedEntry {
   const text = plain(entry.body);
+  const anchors: string[] = [];
+  if (entry.guid) {
+    anchors.push(entry.guid);
+    const dateMatch = /(\d{4}-\d{2}-\d{2})$/.exec(entry.guid);
+    if (dateMatch?.[1]) anchors.push(dateMatch[1]);
+  }
   return {
     id: entry.id,
     url: entry.url,
@@ -102,6 +109,7 @@ export function composeEntry(entry: Entry): ComposedEntry {
     kind: entry.kind,
     cjk: cjkCount(text),
     words: wordCount(text),
+    anchors,
   };
 }
 
@@ -180,7 +188,15 @@ export function htmlPage(title: string, sub: string, recs: ComposedEntry[], html
   const isEn = htmlLang.startsWith("en");
   const origLabel = isEn ? "Original ↗" : "原文 ↗";
   const emptyLabel = isEn ? "No entries yet." : "暂无条目。";
+  const usedAnchors = new Set<string>();
   const blocks = recs.map((e) => {
+    usedAnchors.add(e.id);
+    const aliases: string[] = [];
+    for (const anchor of e.anchors || []) {
+      if (!anchor || usedAnchors.has(anchor)) continue;
+      usedAnchors.add(anchor);
+      aliases.push(`<span id="${escapeHtml(anchor)}"></span>`);
+    }
     const meta: string[] = [formatPageTime(e.published), lengthLabel(e, htmlLang)];
     if (e.author) meta.push(escapeHtml(e.author));
     if (e.url) {
@@ -188,7 +204,7 @@ export function htmlPage(title: string, sub: string, recs: ComposedEntry[], html
         `<a href="${escapeHtml(e.url)}" target="_blank" rel="noreferrer">${origLabel}</a>`,
       );
     }
-    return `<article><h2>${escapeHtml(e.title)}</h2><div class="meta">${meta.join(" · ")}</div>${e.body_html}</article>`;
+    return `<article id="${escapeHtml(e.id)}">${aliases.join("")}<h2>${escapeHtml(e.title)}</h2><div class="meta">${meta.join(" · ")}</div>${e.body_html}</article>`;
   });
   const articles = blocks.length ? blocks.join("\n") : `<div class="fd-empty">${emptyLabel}</div>`;
   return PAGE.replace("{html_lang}", () => escapeHtml(htmlLang))

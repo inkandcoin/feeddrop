@@ -36,6 +36,11 @@ export interface WorkerEnvLike {
   FD_SESSION_SECRET?: string;
   FD_ADMIN_USER?: string;
   FD_ADMIN_PASSWORD?: string;
+  FD_DEMO_MODE?: string;
+}
+
+export function isTruthyFlag(value: string | undefined | null): boolean {
+  return /^(1|true|yes|on)$/i.test(String(value ?? "").trim());
 }
 
 export function siteFromEnv(env: WorkerEnvLike): SiteConfig {

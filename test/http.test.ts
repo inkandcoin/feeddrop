@@ -22,6 +22,7 @@ interface TestServer {
 async function startServer(opts: {
   bootstrap?: { user?: string; password?: string };
   baseUrl?: string;
+  demoMode?: boolean;
 } = {}): Promise<TestServer> {
   const root = tempRoot("feeddrop-http-");
   const { db } = makeDb(root);
@@ -34,6 +35,7 @@ async function startServer(opts: {
     spool,
     quiet: true,
     bootstrap: opts.bootstrap,
+    demoMode: opts.demoMode,
   });
   const server = serve({ fetch: app.fetch, hostname: "127.0.0.1", port: 0 });
   await new Promise<void>((resolve) => {
@@ -488,6 +490,184 @@ test("logout clears the session cookie", async () => {
     assert.equal(res.status, 303);
     assert.equal(res.headers.get("location"), "/login");
     assert.match(res.headers.get("set-cookie") || "", /^fd_session=; Path=\/; Max-Age=0/);
+  } finally {
+    await srv.close();
+  }
+});
+
+
+test("demo showcase: public read-only feeds and admin protection", async () => {
+  const srv = await startServer({ demoMode: true, baseUrl: "https://demo.example.com" });
+  try {
+    await new Auth(srv.db).setUser("admin", "passphrase-for-test");
+    const sess = await login(srv.base);
+
+    // Demo root and /demo are public; /admin still requires login.
+    const root = await req(`${srv.base}/`);
+    assert.equal(root.status, 200);
+    assert.ok(root.text.includes("示例展示") || root.text.includes("Showcase"));
+    assert.ok(root.text.includes("示例内容准备中") || root.text.includes("Showcase is being prepared"));
+    assert.equal(root.headers.get("x-robots-tag"), "noindex, nofollow");
+    const demo = await req(`${srv.base}/demo`);
+    assert.equal(demo.status, 200);
+    const admin = await req(`${srv.base}/admin`);
+    assert.equal(admin.status, 303);
+    assert.ok((admin.headers.get("location") || "").startsWith("/login?next="));
+    const adminAuthed = await req(`${srv.base}/admin`, { headers: sess });
+    assert.equal(adminAuthed.status, 200);
+    assert.ok(adminAuthed.text.includes("FeedDrop"));
+
+    // Create a showcase feed and a normal feed via admin session.
+    const sf = await req(`${srv.base}/api/feeds`, {
+      method: "POST",
+      body: { name: "Showcase Feed", showcase: true },
+      headers: sess,
+    });
+    assert.equal(sf.status, 200, sf.text);
+    const showId = (sf.json() as { feed: { id: string } }).feed.id;
+    const nf = await req(`${srv.base}/api/feeds`, {
+      method: "POST",
+      body: { name: "Private Feed" },
+      headers: sess,
+    });
+    assert.equal(nf.status, 200);
+    const privId = (nf.json() as { feed: { id: string } }).feed.id;
+
+    for (const fid of [showId, privId]) {
+      const ing = await req(`${srv.base}/api/ingest/${fid}`, {
+        method: "POST",
+        body: {
+          url: `https://example.com/${fid}`,
+          title: `Entry ${fid}`,
+          body_html: "<p>body</p>",
+        },
+        headers: sess,
+      });
+      assert.equal(ing.status, 200, ing.text);
+    }
+
+    // Showcase feed is public read-only without auth, even from external clients.
+    const ext = { "X-Forwarded-For": "203.0.113.5" };
+    const atom = await req(`${srv.base}/u/${showId}.atom`, { headers: ext });
+    assert.equal(atom.status, 200);
+    assert.ok(atom.text.includes("Entry " + showId));
+    assert.equal(atom.headers.get("x-robots-tag"), "noindex, nofollow");
+    const jsonFeed = await req(`${srv.base}/u/${showId}.json`, { headers: ext });
+    assert.equal(jsonFeed.status, 200);
+    const page = await req(`${srv.base}/feed/${showId}/`, { headers: ext });
+    assert.equal(page.status, 200);
+    assert.ok(page.text.includes(`Entry ${showId}`));
+    assert.ok((page.headers.get("content-security-policy") || "").includes("script-src 'none'"));
+    assert.equal(page.headers.get("referrer-policy"), "no-referrer");
+    assert.equal(page.headers.get("x-robots-tag"), "noindex, nofollow");
+    const entryPage = await req(
+      `${srv.base}/feed/${showId}/entry/${encodeURIComponent(`https://example.com/${showId}`)}/`,
+      { headers: ext },
+    );
+    assert.equal(entryPage.status, 200);
+    assert.ok(entryPage.text.includes(`Entry ${showId}`));
+    assert.equal(entryPage.headers.get("referrer-policy"), "no-referrer");
+    const missingEntry = await req(`${srv.base}/feed/${showId}/entry/nope/`, { headers: ext });
+    assert.equal(missingEntry.status, 404);
+
+    // Preview ?date= redirects to the matching per-entry permalink (guid suffix).
+    const daily = await req(`${srv.base}/api/ingest/${showId}`, {
+      method: "POST",
+      body: {
+        guid: "daily-2026-12-29",
+        url: "https://example.com/daily",
+        title: "Daily 12-29",
+        text: "daily body",
+      },
+      headers: sess,
+    });
+    assert.equal(daily.status, 200);
+    const datePage = await req(`${srv.base}/feed/${showId}/?date=2026-12-29`, {
+      headers: ext,
+    });
+    assert.equal(datePage.status, 200);
+    assert.ok(datePage.text.includes("Daily 12-29"));
+
+    // Fragment URLs are preserved and preview page has matching anchors.
+    const anchored = await req(`${srv.base}/api/ingest/${showId}`, {
+      method: "POST",
+      body: {
+        guid: "daily-2026-12-30",
+        url: `${srv.base}/feed/${showId}/#2026-12-30`,
+        title: "Anchored Daily 12-30",
+        body_html: "<p>anchor body</p>",
+      },
+      headers: sess,
+    });
+    assert.equal(anchored.status, 200);
+    const pageWithAnchor = await req(`${srv.base}/feed/${showId}/`, { headers: ext });
+    assert.equal(pageWithAnchor.status, 200);
+    assert.ok(pageWithAnchor.text.includes('id="2026-12-30"'));
+    assert.ok(pageWithAnchor.text.includes("Anchored Daily 12-30"));
+    const atomWithAnchor = await req(`${srv.base}/u/${showId}.atom`, { headers: ext });
+    assert.ok(atomWithAnchor.text.includes(`href="${srv.base}/feed/${showId}/#2026-12-30"`));
+
+    // Landing now lists the showcase feed; normal feed remains protected.
+    const demo2 = await req(`${srv.base}/demo`);
+    assert.ok(demo2.text.includes("Showcase Feed"));
+    assert.ok(!demo2.text.includes("Private Feed"));
+    const privAtom = await req(`${srv.base}/u/${privId}.atom`, { headers: ext });
+    assert.equal(privAtom.status, 401);
+    const privPage = await req(`${srv.base}/feed/${privId}/`, { headers: ext });
+    assert.equal(privPage.status, 303);
+    const privEntryPage = await req(
+      `${srv.base}/feed/${privId}/entry/${encodeURIComponent(`https://example.com/${privId}`)}/`,
+      { headers: ext },
+    );
+    assert.equal(privEntryPage.status, 303);
+    const allAtom = await req(`${srv.base}/u/all.atom`, { headers: ext });
+    assert.equal(allAtom.status, 401);
+
+    // Client tokens cannot mark feeds as showcase.
+    const cl = await createClient(srv.base, sess, "Collector");
+    const authHdr = { Authorization: `Bearer ${cl.token}` };
+    const ownFeed = await req(`${srv.base}/api/feeds`, {
+      method: "POST",
+      body: { name: "Collector Feed" },
+      headers: authHdr,
+    });
+    assert.equal(ownFeed.status, 200);
+    const ownId = (ownFeed.json() as { feed: { id: string } }).feed.id;
+    const tryMark = await req(`${srv.base}/api/feeds`, {
+      method: "POST",
+      body: { id: ownId, showcase: true },
+      headers: authHdr,
+    });
+    assert.equal(tryMark.status, 403);
+    const tryCreate = await req(`${srv.base}/api/feeds`, {
+      method: "POST",
+      body: { name: "Bad Showcase", showcase: true },
+      headers: authHdr,
+    });
+    assert.equal(tryCreate.status, 403);
+
+    // Admin can toggle showcase off; feed becomes protected again.
+    const off = await req(`${srv.base}/api/feeds`, {
+      method: "POST",
+      body: { id: showId, showcase: false },
+      headers: sess,
+    });
+    assert.equal(off.status, 200);
+    const atomAfter = await req(`${srv.base}/u/${showId}.atom`, { headers: ext });
+    assert.equal(atomAfter.status, 401);
+  } finally {
+    await srv.close();
+  }
+});
+
+test("non-demo mode keeps root admin-gated", async () => {
+  const srv = await startServer();
+  try {
+    await new Auth(srv.db).setUser("admin", "passphrase-for-test");
+    const root = await req(`${srv.base}/`);
+    assert.equal(root.status, 303);
+    const demo = await req(`${srv.base}/demo`);
+    assert.equal(demo.status, 200);
   } finally {
     await srv.close();
   }
