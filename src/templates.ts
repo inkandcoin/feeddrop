@@ -157,8 +157,23 @@ export function showcasePageHtml(feeds: PublicFeed[], lang = "zh-CN"): string {
   const isEn = lang.startsWith("en");
   const labels = isEn
     ? {
+        navShowcase: "Showcase",
+        navGithub: "GitHub ↗",
+        navAdmin: "Admin",
+        eyebrow: "Open-source push-to-feed service",
+        heroTitleA: "Turn pushed content into",
+        heroTitleB: "standard feeds.",
+        lede: "FeedDrop is a lightweight hosted dropbox for collectors, scripts and agents. Push items in over HTTP; FeedDrop validates, deduplicates, archives and publishes Atom 1.0 / JSON Feed 1.1 that any reader can subscribe to.",
+        ctaShowcase: "Browse showcase",
+        ctaGithub: "View on GitHub ↗",
+        features: [
+          ["Strict ingest", "Explicit field whitelist and safe plain-text conversion; unknown or derived fields are rejected."],
+          ["Idempotent updates", "Deduplicated by source + guid; content changes keep the same entry id and history."],
+          ["Standard output", "Atom 1.0, JSON Feed 1.1 and clean HTML previews, with ETag and cached feed output."],
+          ["Two runtimes", "One TypeScript codebase for Cloudflare Workers + D1 or Node ≥ 22 / Docker + SQLite."],
+        ],
         heading: "Showcase",
-        sub: "Read-only sample feeds published by FeedDrop · Subscribe with any Atom / JSON Feed reader",
+        sub: "Read-only sample feeds · Subscribe with any Atom / JSON Feed reader",
         emptyTitle: "Showcase is being prepared",
         emptyBody:
           "Our showcase collector client will publish sample entries here soon. Check back shortly.",
@@ -169,11 +184,26 @@ export function showcasePageHtml(feeds: PublicFeed[], lang = "zh-CN"): string {
         lastPush: (v: string) => (v ? `last push ${v}` : "waiting for first push"),
         samples: "Latest",
         admin: "Admin",
-        powered: "Published verbatim · FeedDrop",
+        powered: "Published verbatim · FeedDrop · MIT",
       }
     : {
+        navShowcase: "示例展示",
+        navGithub: "GitHub ↗",
+        navAdmin: "管理",
+        eyebrow: "开源自托管 · 推送即发布",
+        heroTitleA: "把推来的内容，",
+        heroTitleB: "变成标准 Feed。",
+        lede: "FeedDrop 是一个轻量的推送托管服务：采集脚本、扩展或 Agent 把内容 POST 进来，经过白名单校验、幂等去重与归档，发布成任何阅读器都能订阅的 Atom / JSON Feed。",
+        ctaShowcase: "浏览示例",
+        ctaGithub: "在 GitHub 查看 ↗",
+        features: [
+          ["严格入站", "字段白名单校验，未知与派生字段直接拒收；纯文本自动转义为安全段落。"],
+          ["幂等更新", "按 source + guid 去重；正文更新保留原条目 id 与完整历史。"],
+          ["标准输出", "同时提供 Atom 1.0、JSON Feed 1.1 与干净的网页预览，自带 ETag 缓存。"],
+          ["两种部署", "同一套 TypeScript 代码，支持 Cloudflare Workers + D1 或 Node ≥ 22 / Docker + SQLite。"],
+        ],
         heading: "示例展示",
-        sub: "FeedDrop 公开只读示例源 · 可使用任意 Atom / JSON Feed 阅读器订阅",
+        sub: "公开只读示例源 · 可使用任意 Atom / JSON Feed 阅读器订阅",
         emptyTitle: "示例内容准备中",
         emptyBody: "展示客户端即将推送示例内容，稍后刷新即可查看。",
         preview: "阅读预览",
@@ -183,8 +213,19 @@ export function showcasePageHtml(feeds: PublicFeed[], lang = "zh-CN"): string {
         lastPush: (v: string) => (v ? `最近推送 ${v}` : "等待首次推送"),
         samples: "最新条目",
         admin: "管理",
-        powered: "原样发布 · FeedDrop",
+        powered: "原样发布 · FeedDrop · MIT",
       };
+
+  const mark =
+    '<svg viewBox="-108 -108 216 216" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M 0 -58 L 0 4 M -28 -22 L 0 6 L 28 -22" stroke-width="14"/><path d="M -52 24 L -52 46 Q -52 58 -40 58 L 40 58 Q 52 58 52 46 L 52 24" stroke-width="14"/><circle cx="48" cy="-42" r="22" fill="var(--coin,#a87424)" stroke="none"/></svg>';
+
+  const featureHtml = labels.features
+    .map(
+      ([title, body]) =>
+        `<div class="sc-feat"><h3>${esc(title)}</h3><p>${esc(body)}</p></div>`,
+    )
+    .join("");
+
   const cards = feeds
     .map((f) => {
       const sample = f.sample.length
@@ -213,9 +254,10 @@ export function showcasePageHtml(feeds: PublicFeed[], lang = "zh-CN"): string {
 </section>`;
     })
     .join("\n");
-  const body = cards
+  const feedBody = cards
     ? `<div class="sc-grid">${cards}</div>`
     : `<div class="sc-empty"><h2>${esc(labels.emptyTitle)}</h2><p>${esc(labels.emptyBody)}</p></div>`;
+
   return `<!doctype html>
 <html lang="${esc(lang)}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -226,23 +268,38 @@ export function showcasePageHtml(feeds: PublicFeed[], lang = "zh-CN"): string {
 :root{--bg:#f6f3ec;--surface:#fcfaf6;--surface-2:#ece7dc;--fg:#1a1b1e;--fg-2:#43464e;--dim:#595d66;--line:#d8d2c5;--accent:#1c3b57;--coin:#a87424}
 @media(prefers-color-scheme:dark){:root{--bg:#1a1b1e;--surface:#23252a;--surface-2:#2c2f36;--fg:#f6f3ec;--fg-2:#c8cdd4;--dim:#989fa9;--line:#343840;--accent:#9bb6cc;--coin:#d9a443}}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--fg);font:15.5px/1.7 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
-.wrap{max-width:62rem;margin:0 auto;padding:34px 20px 72px}
-header.sc-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:26px}
-.sc-brand{font-size:13px;font-weight:650;letter-spacing:.04em;color:var(--dim);text-transform:uppercase}
-h1{font-size:24px;line-height:1.35;margin:6px 0 4px;letter-spacing:-.015em}
-.sc-sub{color:var(--dim);font-size:13px;margin:0}
+body{margin:0;background:radial-gradient(ellipse 70% 45% at 50% 0%,color-mix(in srgb,var(--surface-2) 65%,transparent),transparent 70%),var(--bg);color:var(--fg);font:15.5px/1.7 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+.wrap{max-width:64rem;margin:0 auto;padding:26px 22px 72px}
+.sc-topbar{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:60px}
+.sc-brand{display:flex;align-items:center;gap:9px;font-size:14px;font-weight:650;letter-spacing:.03em;color:var(--fg);text-decoration:none}
+.sc-brand svg{width:26px;height:26px}
+.sc-nav{display:flex;align-items:center;gap:18px;flex-wrap:wrap}
+.sc-nav a{font-size:13px;color:var(--dim);text-decoration:none}
+.sc-nav a:hover{color:var(--accent)}
+.sc-hero{max-width:44rem;margin-bottom:44px}
+.sc-eyebrow{font-size:11.5px;font-weight:650;letter-spacing:.14em;text-transform:uppercase;color:var(--coin);margin-bottom:14px}
+.sc-hero h1{font-size:clamp(30px,5.2vw,48px);line-height:1.14;letter-spacing:-.03em;font-weight:680;margin:0 0 18px}
+.sc-hero h1 em{font-style:normal;color:var(--accent)}
+.sc-lede{font-size:16px;line-height:1.78;color:var(--fg-2);margin:0 0 24px;max-width:38em}
+.sc-hero-actions{display:flex;gap:10px;flex-wrap:wrap}
+.sc-btn{display:inline-block;font-size:13px;padding:7px 14px;border-radius:7px;border:1px solid var(--line);color:var(--fg);text-decoration:none;background:var(--surface);transition:border-color .12s,color .12s}
+.sc-btn:hover{border-color:var(--accent);color:var(--accent);text-decoration:none}
+.sc-btn.primary{background:var(--accent);border-color:var(--accent);color:var(--surface)}
+.sc-btn.primary:hover{opacity:.9;color:var(--surface)}
+.sc-features{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:0 0 54px}
+.sc-feat{padding:16px 16px 15px;border:1px solid var(--line);border-radius:10px;background:color-mix(in srgb,var(--surface) 88%,transparent)}
+.sc-feat h3{font-size:13.5px;line-height:1.4;margin:0 0 7px;letter-spacing:0}
+.sc-feat p{font-size:12.3px;line-height:1.65;color:var(--fg-2);margin:0}
+.sc-sec-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:0 0 14px}
+.sc-sec-head h2{font-size:18px;line-height:1.35;margin:0;letter-spacing:-.01em}
+.sc-sec-head span{font-size:12px;color:var(--dim)}
 .sc-grid{display:grid;gap:16px}
-.sc-card{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:20px 22px}
+.sc-card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:20px 22px}
 .sc-top{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .sc-top h2{font-size:18px;margin:0;letter-spacing:-.01em}
 .sc-badge{font-family:ui-monospace,Menlo,monospace;font-size:11px;color:var(--dim);background:var(--surface-2);border:1px solid var(--line);border-radius:4px;padding:1px 6px}
 .sc-meta{color:var(--fg-2);font-size:12.5px;margin-top:5px}
 .sc-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
-.sc-btn{display:inline-block;font-size:13px;padding:5px 12px;border-radius:6px;border:1px solid var(--line);color:var(--fg);text-decoration:none;background:var(--surface)}
-.sc-btn:hover{border-color:var(--accent);color:var(--accent);text-decoration:none}
-.sc-btn.primary{background:var(--accent);border-color:var(--accent);color:var(--surface)}
-.sc-btn.primary:hover{opacity:.9;color:var(--surface)}
 .sc-samples-title{font-size:12px;color:var(--dim);margin:16px 0 4px;text-transform:uppercase;letter-spacing:.04em}
 .sc-sample{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
 .sc-sample li{padding:8px 0;border-bottom:1px solid var(--line);font-size:13px}
@@ -251,21 +308,37 @@ h1{font-size:24px;line-height:1.35;margin:6px 0 4px;letter-spacing:-.015em}
 .sc-sample a:hover{color:var(--accent)}
 .sc-date{color:var(--dim);font-size:11.5px;margin-left:6px;font-family:ui-monospace,Menlo,monospace}
 .sc-excerpt{color:var(--fg-2);font-size:12px;margin-top:3px;line-height:1.55}
-.sc-empty{border:1px dashed var(--line);border-radius:10px;padding:34px 24px;text-align:center;color:var(--fg-2);background:var(--surface)}
+.sc-empty{border:1px dashed var(--line);border-radius:12px;padding:34px 24px;text-align:center;color:var(--fg-2);background:var(--surface)}
 .sc-empty h2{font-size:17px;margin:0 0 8px;color:var(--fg)}
 .sc-empty p{margin:0;font-size:13.5px}
-footer.sc-foot{margin-top:36px;padding-top:16px;border-top:1px solid var(--line);display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--dim)}
-footer.sc-foot a{color:var(--dim)}
+footer.sc-foot{margin-top:40px;padding-top:18px;border-top:1px solid var(--line);display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--dim)}
+footer.sc-foot a{color:var(--dim);text-decoration:none}
 footer.sc-foot a:hover{color:var(--accent)}
+@media(max-width:820px){.sc-features{grid-template-columns:repeat(2,1fr)}.sc-topbar{margin-bottom:42px}}
+@media(max-width:520px){.sc-features{grid-template-columns:1fr}.wrap{padding:20px 18px 56px}.sc-hero{margin-bottom:34px}.sc-features{margin-bottom:40px}}
 </style></head><body><main class="wrap">
-<header class="sc-head">
-  <div>
-    <div class="sc-brand">FeedDrop</div>
-    <h1>${esc(labels.heading)}</h1>
-    <p class="sc-sub">${esc(labels.sub)}</p>
-  </div>
+<header class="sc-topbar">
+  <a class="sc-brand" href="/">${mark}<span>FeedDrop</span></a>
+  <nav class="sc-nav">
+    <a href="#feeds">${esc(labels.navShowcase)}</a>
+    <a href="https://github.com/inkandcoin/feeddrop" target="_blank" rel="noopener">${esc(labels.navGithub)}</a>
+    <a href="/admin">${esc(labels.navAdmin)}</a>
+  </nav>
 </header>
-${body}
+<section class="sc-hero">
+  <div class="sc-eyebrow">${esc(labels.eyebrow)}</div>
+  <h1>${esc(labels.heroTitleA)}<br><em>${esc(labels.heroTitleB)}</em></h1>
+  <p class="sc-lede">${esc(labels.lede)}</p>
+  <div class="sc-hero-actions">
+    <a class="sc-btn primary" href="#feeds">${esc(labels.ctaShowcase)}</a>
+    <a class="sc-btn" href="https://github.com/inkandcoin/feeddrop" target="_blank" rel="noopener">${esc(labels.ctaGithub)}</a>
+  </div>
+</section>
+<section class="sc-features">${featureHtml}</section>
+<section id="feeds">
+  <div class="sc-sec-head"><h2>${esc(labels.heading)}</h2><span>${esc(labels.sub)}</span></div>
+  ${feedBody}
+</section>
 <footer class="sc-foot"><span>${esc(labels.powered)}</span><span><a href="/admin">${esc(labels.admin)}</a> · <a href="https://inkandcoin.com/" target="_blank" rel="noopener">Ink &amp; Coin Studio</a></span></footer>
 </main></body></html>`;
 }
