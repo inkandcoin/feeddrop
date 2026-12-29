@@ -1,6 +1,6 @@
-# Muse Agent 指引：FeedDrop Demo Showcase 推送
+# Agent 通用指引：FeedDrop Demo Showcase 内容推送
 
-你（Muse）负责把整理好的内容推送到 FeedDrop 的公开 showcase 源。你只使用专属的 **showcase collector token + 单个 showcase feed id**，不接触管理员账号、不修改部署、不创建/删除 feed。
+本文档适用于任何负责向 FeedDrop demo 推送内容的 Agent（编码助手、自动化脚本、定时任务或人工驱动的 Agent）。你只使用专属的 **showcase collector token + 单个 showcase feed id**，不接触管理员账号、不修改部署、不创建/删除 feed。
 
 - Demo 地址：`https://feeddrop-demo.inkandcoin.com`
 - 公开首页：`https://feeddrop-demo.inkandcoin.com/`（或 `/demo`）
@@ -21,31 +21,31 @@ FEEDDROP_TOKEN=<showcase collector client 的 Bearer token>
 FEEDDROP_FEED_ID=<目标 showcase feed 的 12 位 id>
 ```
 
-如果你没有拿到这三个值，**停止并向操作者索取**。不要去猜测、不要尝试用管理员密码登录、不要自己创建客户端或 feed。
+如果缺少这三个值，**停止并向操作者索取**。不要猜测、不要尝试用管理员密码登录、不要自行创建客户端或 feed。
 
 > 如果 `GET /api/ingest/<FEEDDROP_FEED_ID>` 返回 401：token 无效/已被撤销；返回 400 且提示「没有这个 feed」：feed id 错误。把错误原样报告给操作者，等待新配置。
 
 ---
 
-## 1. 操作者一次性准备（仅操作者/管理员执行，Muse 不执行）
+## 1. 操作者一次性准备（仅操作者/管理员执行，推送 Agent 不执行）
 
-在 demo 部署上创建专用客户端、创建 showcase feed 并标记公开：
+在 demo 部署上创建专用客户端、创建 showcase feed 并标记公开（由管理员/操作者执行，普通推送 Agent 不执行）：
 
 ```bash
 BASE=https://feeddrop-demo.inkandcoin.com
-# 管理员登录（口令不要交给 Muse；只用于下面几步）
+# 管理员登录（口令不要交给推送 Agent；只用于下面几步）
 curl -sS -c /tmp/fd-admin.cookie -X POST "$BASE/api/login" \
   -H 'Content-Type: application/json' -d '{"user":"admin","password":"<ADMIN_PASSWORD>"}'
 
 # 1) 创建采集客户端，token 只显示这一次，保存到安全位置
 curl -sS -b /tmp/fd-admin.cookie -X POST "$BASE/api/clients" \
-  -H 'Content-Type: application/json' -d '{"name":"muse-showcase"}'
+  -H 'Content-Type: application/json' -d '{"name":"showcase-collector"}'
 # 记下返回的 token 和 client.id
 
 # 2) 用客户端 token 创建归它所有的 feed（这样清理时才会连同 token 保留）
 curl -sS -X POST "$BASE/api/feeds" \
   -H "Authorization: Bearer $TOKEN" \
-  -H 'Content-Type: application/json' -d '{"name":"Muse Showcase"}'
+  -H 'Content-Type: application/json' -d '{"name":"Showcase Feed"}'
 # 记下返回的 feed.id
 
 # 3) 管理员把该 feed 标记为 showcase（只有管理员可以设置）
@@ -60,14 +60,14 @@ rm -f /tmp/fd-admin.cookie
 
 ```bash
 curl -sS -o /dev/null -w '%{http_code}\n' "$BASE/u/<FEED_ID>.atom"   # 期望 200
-curl -sS "$BASE/demo" | grep 'Muse Showcase'                       # 首页出现该 feed
+curl -sS "$BASE/demo" | grep 'Showcase Feed'                      # 首页出现该 feed
 ```
 
-把 `FEEDDROP_BASE_URL`、`FEEDDROP_TOKEN`、`FEEDDROP_FEED_ID` 通过安全渠道交给 Muse。
+把 `FEEDDROP_BASE_URL`、`FEEDDROP_TOKEN`、`FEEDDROP_FEED_ID` 通过安全渠道交给负责推送的 Agent。
 
 ---
 
-## 2. 你的权限边界（必须遵守）
+## 2. 推送 Agent 的权限边界（必须遵守）
 
 **只能做：**
 
@@ -159,7 +159,7 @@ Content-Type: application/json
 - `200`：全部接收（`accepted + updated + duplicated` 为总数）。记录本次新增/更新/重复条数。
 - `207`：有条目被拒；查看 `rejected[].index` 与 `rejected[].error`，修正对应字段后仅重推失败条目（最多重试一次）；无法修复的跳过并报告。
 - `400`：请求级错误/feed 不存在/不属于该客户端/请求体为空/JSON 非法/义务字段缺失等；停止并检查配置/载荷。
-- `401`：token 无效或已被撤销；**停止**，不要尝试登录或换 token，报告需要新 token。
+- `401`：token 无效或已被撤销；**停止**，不要尝试登录或更换 token，报告需要新 token。
 - `403`：feed 已停用或权限不足；停止并报告。
 - `413`：载荷过大；降低单条正文/批次大小再试。
 - `5xx`/网络超时：最多重试 2 次（指数退避 2s/5s）；仍失败则报告；重试是幂等的（相同内容会计入 `duplicated`）。
@@ -238,6 +238,6 @@ Content-Type: application/json
 
 ---
 
-## 7. 最小可复制 Prompt（给 Muse）
+## 7. 可直接复用的任务说明（给任意推送 Agent）
 
-> 你是 Muse，负责向 FeedDrop demo showcase 推送内容。读取环境变量 `FEEDDROP_BASE_URL`、`FEEDDROP_TOKEN`、`FEEDDROP_FEED_ID`，只调用 `POST /api/ingest/$FEEDDROP_FEED_ID`（Bearer token）和 `GET /api/ingest/$FEEDDROP_FEED_ID` 做校验；不要使用任何管理员接口/不改配置/不创建或删除 feed/不打印 token。严格按 `docs/MUSE-SHOWCASE-AGENT.md` 的字段白名单、幂等规则和错误处理执行：每条包含 `url` 与 `body_html`/`body`/`text` 之一，保持 `guid` 稳定，用原始 `published`，批量 1–20 条；根据 200/207/4xx/5xx 处理并汇报 accepted/updated/duplicated/rejected 与预览/Atom 链接。
+> 你负责向 FeedDrop demo showcase 推送内容。读取环境变量 `FEEDDROP_BASE_URL`、`FEEDDROP_TOKEN`、`FEEDDROP_FEED_ID`，只调用 `POST /api/ingest/$FEEDDROP_FEED_ID`（Bearer token）和 `GET /api/ingest/$FEEDDROP_FEED_ID` 做校验；不要使用任何管理员接口、不改配置、不创建或删除 feed、不打印 token。严格按 `docs/AGENT-SHOWCASE-GUIDE.md` 的字段白名单、幂等规则和错误处理执行：每条包含 `url` 与 `body_html`/`body`/`text` 之一，保持 `guid` 稳定，用原始 `published`，批量 1–20 条；根据 200/207/4xx/5xx 处理并汇报 accepted/updated/duplicated/rejected 与预览/Atom 链接。
