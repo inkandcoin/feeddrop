@@ -894,15 +894,34 @@ export function createApp(deps: AppDeps): Hono {
     }
     const fid = decodeComponent(p.slice("/feed/".length).replace(/^\/+|\/+$/g, ""));
     let showcaseFeed = false;
+    let feedRow: FeedRow | null = null;
     try {
-      const row = await resolveFeed(db, fid);
-      showcaseFeed = Number(row.showcase) === 1;
+      feedRow = await resolveFeed(db, fid);
+      showcaseFeed = Number(feedRow.showcase) === 1;
     } catch (err) {
       if (!(err instanceof PushError)) throw err;
     }
     if (!showcaseFeed) {
       const g = await gate(c, "console");
       if (!g.ok) return g.response;
+    }
+    const dateParam = new URL(c.req.url).searchParams.get("date")?.trim();
+    if (dateParam && feedRow) {
+      const hit = await db.first<{ guid: string }>(
+        `SELECT guid FROM latest_entries
+         WHERE source = ? AND (guid = ? OR guid LIKE ? OR guid LIKE ?)
+         ORDER BY fetched DESC LIMIT 1`,
+        [feedRow.id, dateParam, `%-${dateParam}`, `%_${dateParam}`],
+      );
+      if (hit) {
+        return new Response(null, {
+          status: 302,
+          headers: {
+            Location: `/feed/${encodeURIComponent(feedRow.id)}/entry/${encodeURIComponent(hit.guid)}/`,
+            "Cache-Control": "no-store",
+          },
+        });
+      }
     }
     let title: string;
     let entries;

@@ -570,6 +570,29 @@ test("demo showcase: public read-only feeds and admin protection", async () => {
     const missingEntry = await req(`${srv.base}/feed/${showId}/entry/nope/`, { headers: ext });
     assert.equal(missingEntry.status, 404);
 
+    // Preview ?date= redirects to the matching per-entry permalink (guid suffix).
+    const daily = await req(`${srv.base}/api/ingest/${showId}`, {
+      method: "POST",
+      body: {
+        guid: "daily-2026-12-29",
+        url: "https://example.com/daily",
+        title: "Daily 12-29",
+        text: "daily body",
+      },
+      headers: sess,
+    });
+    assert.equal(daily.status, 200);
+    const dateRedirect = await req(`${srv.base}/feed/${showId}/?date=2026-12-29`, {
+      headers: ext,
+    });
+    assert.equal(dateRedirect.status, 302);
+    assert.equal(dateRedirect.headers.get("location"), `/feed/${showId}/entry/daily-2026-12-29/`);
+    const datePage = await req(`${srv.base}${dateRedirect.headers.get("location")}`, {
+      headers: ext,
+    });
+    assert.equal(datePage.status, 200);
+    assert.ok(datePage.text.includes("Daily 12-29"));
+
     // Landing now lists the showcase feed; normal feed remains protected.
     const demo2 = await req(`${srv.base}/demo`);
     assert.ok(demo2.text.includes("Showcase Feed"));
