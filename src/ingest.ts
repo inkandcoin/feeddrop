@@ -221,12 +221,14 @@ export async function accept(
     throw new IngestError(`一次最多 ${MAX_ROWS} 条，收到 ${rows.length}`);
   }
 
-  const oldRows = await db.all<{ id: string; content_hash: string }>(
-    "SELECT id, content_hash FROM latest_entries WHERE source = ?",
+  const oldRows = await db.all<{ id: string; content_hash: string; url: string }>(
+    "SELECT id, content_hash, url FROM latest_entries WHERE source = ?",
     [sourceId],
   );
-  const existing = new Map<string, string>();
-  for (const row of oldRows) existing.set(row.id, row.content_hash);
+  const existing = new Map<string, { contentHash: string; url: string }>();
+  for (const row of oldRows) {
+    existing.set(row.id, { contentHash: row.content_hash, url: row.url });
+  }
 
   const fresh: EntryWithHash[] = [];
   const rejected: IngestReport["rejected"] = [];
@@ -245,14 +247,14 @@ export async function accept(
       }
       throw err;
     }
-    const oldHash = existing.get(e.id);
-    if (oldHash !== undefined && oldHash === e.contentHash) {
+    const old = existing.get(e.id);
+    if (old && old.contentHash === e.contentHash && old.url === e.url) {
       duplicated++;
       continue;
     }
     fresh.push(e);
-    existing.set(e.id, e.contentHash);
-    if (oldHash === undefined) created++;
+    existing.set(e.id, { contentHash: e.contentHash, url: e.url });
+    if (!old) created++;
     else updated++;
   }
 
