@@ -72,50 +72,25 @@ FD_BASE_URL=https://drop.example.com node dist/src/cli.js serve --host 127.0.0.1
 - Setup: admin creates a dedicated client/token and a feed owned by it, then marks showcase (`POST /api/feeds {"id":"...","showcase":true}`; Node CLI: `feed showcase <key> on` or `feed add <name> --client <key> --showcase`). The client pushes via `POST /api/ingest/<feed_id>`.
 - Cleanup: Node `feeddrop demo cleanup --yes`; Workers add `"triggers": {"crons": ["0 4 * * *"]}` to `wrangler.jsonc` to enable the `scheduled` cleanup (requires `FD_DEMO_MODE=1`, mark showcase first). Keeps users/meta, showcase feeds + entries/cache, their owning client/token, and unlinked tokens; deleted showcase feeds are not restored.
 
-**Prompt for an external pushing agent (copyable, self-contained, no source code needed)**
+**Prompt for an external pushing agent (copyable)**
 
 ```text
-You are a content-pushing agent responsible for pushing user-provided articles/content to the FeedDrop demo showcase. You do not need to know the project source code; use only the HTTP API below.
+You push content to the FeedDrop demo showcase. Use only this HTTP API (read config from env vars; never output FEEDDROP_TOKEN):
 
-Configuration (read from environment variables; never print, log, or commit the token):
-- FEEDDROP_BASE_URL=https://feeddrop-demo.inkandcoin.com
-- FEEDDROP_TOKEN=<Bearer token>
-- FEEDDROP_FEED_ID=<target feed id>
-
-Push request:
 POST $FEEDDROP_BASE_URL/api/ingest/$FEEDDROP_FEED_ID
 Authorization: Bearer $FEEDDROP_TOKEN
 Content-Type: application/json
-Body: one entry JSON object, or an array of entries (1–20 per batch).
 
-Allowed fields per entry only (any other field rejects that entry; do not send channel, derived, etc.):
-- url: required, public http:// or https:// original article URL; the server canonicalizes it and strips tracking params such as utm_*
-- title: title string
-- body_html / body / text: one of these is required; body_html and body are stored as raw HTML, text is escaped into paragraphs; do not include <script>, <iframe>, <form>, or on* event attributes; use absolute https URLs for images
-- guid: stable unique id for this item within the feed; reuse the same guid (or same url) when fixing a title/body, use a new guid for a different article
-- published: original publish time, ISO 8601 (e.g. 2026-12-29T08:00:00Z) or Unix seconds; do not use future times
-- author: author name (optional)
-- lang: language code such as zh, en
-- kind: one of article (default), excerpt, note, thread, video, podcast
+Body is one entry object or an array of entries (1–20 per batch). Allowed fields per entry:
+- url: required, public http(s) link
+- title: title
+- body_html / body / text: at least one required (HTML via body_html/body, plain text via text)
+- guid: stable unique id (reuse the same guid when updating an item; new guid for a new article)
+- published: original publish time as ISO 8601 or Unix seconds (optional)
+- author, lang, kind: optional; kind is article|excerpt|note|thread|video|podcast
 
-Limits: body ≤ 400000 chars per entry; ≤ 200 entries per request; request body ≤ 16 MB.
-Idempotency: same guid with unchanged title and body → duplicated (no new row); same guid with changed title or body → updated (entry id stays the same); new guid → accepted.
-
-Response handling (HTTP status + JSON):
-- 200: {accepted, updated, duplicated, rejected: []} — all succeeded.
-- 207: some entries rejected; inspect rejected[].index and rejected[].error, fix those entries and retry once; skip unfixable ones and report them.
-- 400: request or feed configuration problem (see error), do not blindly retry.
-- 401: invalid/revoked token; stop and report, do not try other auth or login.
-- 403: feed disabled or no permission; stop and report.
-- 413: request too large; reduce batch size or body length and retry.
-- 5xx or network error: back off 2s/5s, retry at most twice; if still failing, report.
-
-Workflow:
-1. Read config and check the feed: GET $FEEDDROP_BASE_URL/api/ingest/$FEEDDROP_FEED_ID (same Bearer header), expecting count and latest; handle failures as above.
-2. Map content into the fields above, preserving original title/body/publish time and never fabricating content; do not push private data, credentials, intranet links, or sensitive information.
-3. POST in batches and validate responses; retry only failed entries or follow the error rules.
-4. Verify with GET $FEEDDROP_BASE_URL/api/ingest/$FEEDDROP_FEED_ID (count/latest); optionally GET $FEEDDROP_BASE_URL/u/$FEEDDROP_FEED_ID.atom to confirm the public Atom contains new titles (if the public endpoint returns 401/403, the feed is not marked public showcase yet — report to the admin and do not try to change it).
-5. Use only the ingest endpoints above and public GET feed: do not call /api/clients, /api/auth*, /api/settings, /api/feeds, /api/drain; do not create/delete/modify feeds; do not change config; do not output the token. Report accepted/updated/duplicated/rejected counts, rejection reasons, and preview/Atom links.
+Response JSON: 200 ok; 207 partial rejection (inspect rejected[].index/error, fix and retry once); on 400/401/403/413 do not blindly retry—stop and report error; retry 5xx/network errors at most twice with backoff. Same guid with unchanged title and body is deduplicated; changed title or body updates the same entry.
+Verify with GET $FEEDDROP_BASE_URL/api/ingest/$FEEDDROP_FEED_ID (same Authorization) for count/latest. Report accepted/updated/duplicated/rejected counts, failure reasons, and preview/Atom links: $FEEDDROP_BASE_URL/feed/$FEEDDROP_FEED_ID/ and $FEEDDROP_BASE_URL/u/$FEEDDROP_FEED_ID.atom.
 ```
 
 ## Backup & Restore
