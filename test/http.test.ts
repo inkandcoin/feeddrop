@@ -588,6 +588,25 @@ test("demo showcase: public read-only feeds and admin protection", async () => {
     assert.equal(datePage.status, 200);
     assert.ok(datePage.text.includes("Daily 12-29"));
 
+    // Fragment URLs are preserved and preview page has matching anchors.
+    const anchored = await req(`${srv.base}/api/ingest/${showId}`, {
+      method: "POST",
+      body: {
+        guid: "daily-2026-12-30",
+        url: `${srv.base}/feed/${showId}/#2026-12-30`,
+        title: "Anchored Daily 12-30",
+        body_html: "<p>anchor body</p>",
+      },
+      headers: sess,
+    });
+    assert.equal(anchored.status, 200);
+    const pageWithAnchor = await req(`${srv.base}/feed/${showId}/`, { headers: ext });
+    assert.equal(pageWithAnchor.status, 200);
+    assert.ok(pageWithAnchor.text.includes('id="2026-12-30"'));
+    assert.ok(pageWithAnchor.text.includes("Anchored Daily 12-30"));
+    const atomWithAnchor = await req(`${srv.base}/u/${showId}.atom`, { headers: ext });
+    assert.ok(atomWithAnchor.text.includes(`href="${srv.base}/feed/${showId}/#2026-12-30"`));
+
     // Landing now lists the showcase feed; normal feed remains protected.
     const demo2 = await req(`${srv.base}/demo`);
     assert.ok(demo2.text.includes("Showcase Feed"));

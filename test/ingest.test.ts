@@ -227,7 +227,7 @@ test("cli-style canonical url and update id stability", async () => {
       "SELECT url, id FROM latest_entries WHERE source = ?",
       [SID],
     );
-    assert.equal(row?.url, "https://example.com/a?keep=1");
+    assert.equal(row?.url, "https://example.com/a?keep=1#frag");
     const r2 = await accept(
       SID,
       { url: "https://example.com/a?keep=1", title: "T", text: "v2" },
@@ -286,5 +286,49 @@ test("url change updates the same id even when title and body are unchanged", as
       { now: NOW },
     );
     assert.equal(again.duplicated, 1);
+  });
+});
+
+
+test("url fragment is preserved while guid fallback stays canonical", async () => {
+  await withDb(async (db) => {
+    const e = await normalize(
+      SID,
+      {
+        url: "https://example.com/article?utm_source=x#section-1",
+        title: "Fragment",
+        body_html: "<p>x</p>",
+      },
+      NOW,
+    );
+    assert.equal(e.url, "https://example.com/article#section-1");
+    assert.equal(e.guid, "https://example.com/article");
+    await accept(
+      SID,
+      {
+        url: "https://example.com/article?utm_source=x#section-1",
+        title: "Fragment",
+        body_html: "<p>x</p>",
+      },
+      db,
+      { now: NOW },
+    );
+    const rep = await accept(
+      SID,
+      {
+        url: "https://example.com/article#section-2",
+        title: "Fragment",
+        body_html: "<p>x</p>",
+      },
+      db,
+      { now: NOW },
+    );
+    assert.deepEqual([rep.accepted, rep.updated, rep.duplicated], [0, 1, 0]);
+    const row = await db.first<{ id: string; url: string }>(
+      "SELECT id, url FROM latest_entries WHERE source = ?",
+      [SID],
+    );
+    assert.equal(row?.url, "https://example.com/article#section-2");
+    assert.ok(row?.id.startsWith("push:"));
   });
 });

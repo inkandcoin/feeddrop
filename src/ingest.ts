@@ -71,8 +71,11 @@ export async function normalize(
     throw new IngestError("需要 http(s) 的 url");
   }
   let url: string;
+  let canonical: string;
   try {
-    url = canonicalUrl(rawUrl);
+    canonical = canonicalUrl(rawUrl);
+    const raw = new URL(rawUrl);
+    url = canonical + raw.hash;
   } catch {
     throw new IngestError("需要 http(s) 的 url");
   }
@@ -92,7 +95,7 @@ export async function normalize(
     throw new IngestError(`kind 只能是 ${pyList([...KINDS].sort())}`);
   }
   const lang = normalizeLang(pyStr(obj.lang)) || detectLang(`${title} ${body.slice(0, 400)}`) || "";
-  const guid = pyStr(obj.guid).trim() || url;
+  const guid = pyStr(obj.guid).trim() || canonical;
 
   const nowMs = now.getTime();
   const publishedDate = parseTime(obj.published, nowMs);

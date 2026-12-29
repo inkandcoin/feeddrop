@@ -38,7 +38,7 @@ import { clientPageHtml, noUserPageHtml, showcasePageHtml } from "./templates.ts
 import type { AssetLoader, Db, FeedRow, Runtime, SiteConfig, SpoolService, TokenRow } from "./types.ts";
 
 export const MAX_BODY = 16 * 1024 * 1024;
-export const PUSH_PAGE_LIMIT = 20;
+export const PUSH_PAGE_LIMIT = 500;
 
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
