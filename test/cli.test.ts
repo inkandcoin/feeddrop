@@ -32,9 +32,16 @@ test("cli user/client/feed/ingest/status flow", () => {
     assert.ok(r.stdout.includes("Mac"));
     assert.ok(r.stdout.includes("令牌"));
 
+    r = runCli(["--root", root, "client", "add", "Phone", "--read"]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(r.stdout.includes("阅读客户端"));
+    assert.ok(r.stdout.includes("令牌"));
+
     r = runCli(["--root", root, "client", "list"]);
     assert.equal(r.status, 0, r.stderr);
     assert.ok(r.stdout.includes("Mac"));
+    assert.ok(r.stdout.includes("[push]"));
+    assert.ok(r.stdout.includes("[read]"));
 
     r = runCli(["--root", root, "feed", "add", "TestFeed", "--client", "Mac"]);
     assert.equal(r.status, 0, r.stderr);

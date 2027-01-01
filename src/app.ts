@@ -27,6 +27,7 @@ import {
   getFeedPayload,
   ingestUrl,
   feedUrl,
+  withToken,
   refreshFeedCaches,
   registerClient,
   renameClient,
@@ -35,7 +36,7 @@ import {
   updateFeed,
 } from "./pushfeed.ts";
 import { clientPageHtml, noUserPageHtml, showcasePageHtml } from "./templates.ts";
-import type { AssetLoader, Db, FeedRow, Runtime, SiteConfig, SpoolService, TokenRow } from "./types.ts";
+import type { AssetLoader, ClientKind, Db, FeedRow, Runtime, SiteConfig, SpoolService, TokenKind, TokenRow } from "./types.ts";
 
 export const MAX_BODY = 16 * 1024 * 1024;
 export const PUSH_PAGE_LIMIT = 500;
@@ -64,12 +65,14 @@ export interface AppDeps {
 interface Caller {
   kind: "admin" | "client";
   id: string;
+  role: "admin" | "read" | "push";
 }
 
 interface GateOk {
   ok: true;
   who: string;
   token: TokenRow | null;
+  rawToken: string;
   caller: Caller;
   admin: boolean;
 }
@@ -232,7 +235,14 @@ export function createApp(deps: AppDeps): Hono {
     if (!user) {
       if (runtime.isLoopback(c)) {
         const token = null;
-        return { ok: true, who: "open-local", token, caller: { kind: "admin", id: "" }, admin: true };
+        return {
+          ok: true,
+          who: "open-local",
+          token,
+          rawToken: "",
+          caller: { kind: "admin", id: "", role: "admin" },
+          admin: true,
+        };
       }
       if (path.startsWith("/api/") || path.startsWith("/u/")) {
         return {
@@ -246,30 +256,42 @@ export function createApp(deps: AppDeps): Hono {
       };
     }
 
-    const makeOk = async (who: string, token: TokenRow | null): Promise<GateOk> => {
-      let caller: Caller = { kind: "admin", id: "" };
+    const makeOk = async (
+      who: string,
+      token: TokenRow | null,
+      rawToken = "",
+    ): Promise<GateOk> => {
+      let caller: Caller = { kind: "admin", id: "", role: "admin" };
       let admin = true;
       if (token) {
         const cl = await clientByToken(db, token.id);
         if (cl) {
-          caller = { kind: "client", id: cl.id };
+          const role = cl.kind === "read" ? "read" : "push";
+          caller = { kind: "client", id: cl.id, role };
           admin = false;
+        } else if (token.kind === "read") {
+          caller = { kind: "client", id: "", role: "read" };
+          admin = false;
+        } else {
+          caller = { kind: "admin", id: "", role: "admin" };
         }
       }
-      return { ok: true, who, token, caller, admin };
+      return { ok: true, who, token, rawToken, caller, admin };
     };
 
     if (mode === "machine") {
-      const tok = await auth.checkToken(extractToken(c));
-      if (tok) return makeOk(`token:${tok.id}`, tok);
+      const raw = extractToken(c);
+      const tok = await auth.checkToken(raw);
+      if (tok) return makeOk(`token:${tok.id}`, tok, raw);
       const sess = await auth.checkSession(cookieValue(c, SESSION_COOKIE));
       if (sess) return makeOk("cookie", null);
       if (runtime.isLoopback(c)) return makeOk("local", null);
     } else {
       const sess = await auth.checkSession(cookieValue(c, SESSION_COOKIE));
       if (sess) return makeOk("cookie", null);
-      const tok = await auth.checkToken(extractToken(c));
-      if (tok) return makeOk(`token:${tok.id}`, tok);
+      const raw = extractToken(c);
+      const tok = await auth.checkToken(raw);
+      if (tok) return makeOk(`token:${tok.id}`, tok, raw);
     }
 
     if (path.startsWith("/api/") || path.startsWith("/u/")) {
@@ -303,8 +325,68 @@ export function createApp(deps: AppDeps): Hono {
   }
 
   function ensureAdmin(c: Context, g: GateOk): Response | null {
-    if (!g.admin) return json(c, { error: "这个令牌只属于采集客户端，不能管理后台" }, 403);
+    if (!g.admin) {
+      const msg =
+        g.caller.role === "read"
+          ? "阅读令牌只读，不能访问管理后台"
+          : "这个令牌只属于推送客户端，不能管理后台";
+      return json(c, { error: msg }, 403);
+    }
     return null;
+  }
+
+  function denyPushRead(c: Context, g: GateOk): Response | null {
+    if (g.caller.role === "push") {
+      return json(c, { error: "推送客户端令牌不能读取订阅，请使用阅读客户端或阅读令牌" }, 403);
+    }
+    return null;
+  }
+
+  async function defaultReadToken(): Promise<string> {
+    const row = await db.first<{ secret: string }>(
+      "SELECT secret FROM tokens WHERE revoked = 0 AND kind = 'read' AND secret <> '' ORDER BY rowid ASC LIMIT 1",
+    );
+    return row?.secret || "";
+  }
+
+  async function defaultAdminToken(): Promise<string> {
+    const row = await db.first<{ secret: string }>(
+      "SELECT secret FROM tokens WHERE revoked = 0 AND kind = 'admin' AND secret <> '' ORDER BY rowid ASC LIMIT 1",
+    );
+    return row?.secret || "";
+  }
+
+  async function pushTokenSecrets(): Promise<Record<string, string>> {
+    const rows = await db.all<{ cid: string; secret: string }>(
+      `SELECT c.id AS cid, t.secret AS secret
+       FROM clients c JOIN tokens t ON t.id = c.token_id
+       WHERE c.kind = 'push' AND t.revoked = 0 AND t.secret <> '' ORDER BY c.rowid ASC`,
+    );
+    const out: Record<string, string> = {};
+    for (const r of rows) out[r.cid] = r.secret;
+    return out;
+  }
+
+  async function urlTokensFor(
+    caller: Caller,
+    rawToken: string,
+  ): Promise<{
+    readToken?: string;
+    ingestToken?: string;
+    ingestTokens?: Record<string, string>;
+    adminIngestToken?: string;
+  }> {
+    if (caller.role === "read") return { readToken: rawToken };
+    if (caller.role === "push") {
+      return {
+        ingestToken: rawToken,
+        ingestTokens: caller.id && rawToken ? { [caller.id]: rawToken } : undefined,
+      };
+    }
+    const readToken = rawToken || (await defaultReadToken()) || (await defaultAdminToken());
+    const adminIngestToken = rawToken || (await defaultAdminToken());
+    const ingestTokens = rawToken ? undefined : await pushTokenSecrets();
+    return { readToken, ingestToken: rawToken, ingestTokens, adminIngestToken };
   }
 
   async function showcaseResponse(c: Context): Promise<Response> {
@@ -338,16 +420,20 @@ export function createApp(deps: AppDeps): Hono {
     });
   }
 
-  async function buildFeedsJson(caller: Caller): Promise<Record<string, unknown>> {
-    const own = caller.kind === "client" ? caller.id : null;
+  async function buildFeedsJson(
+    caller: Caller,
+    rawToken = "",
+  ): Promise<Record<string, unknown>> {
+    const own = caller.role === "push" ? caller.id : null;
     const base = site.baseUrl || "";
-    const rows = (await publicFeeds(db, site, base, own)).map((r) => ({
+    const tok = await urlTokensFor(caller, rawToken);
+    const rows = (await publicFeeds(db, site, base, own, tok)).map((r) => ({
       ...r,
       client_name: "",
     }));
     const names = new Map((await clientsPublic(db)).map((cl) => [cl.id, cl.name]));
     for (const r of rows) r.client_name = names.get(r.client) || "";
-    const clients = caller.kind === "admin" ? await clientsPublic(db) : [];
+    const clients = caller.role === "admin" ? await clientsPublic(db) : [];
     return {
       feeds: rows,
       clients,
@@ -362,9 +448,11 @@ export function createApp(deps: AppDeps): Hono {
   }
 
   async function publicTokens() {
+    const byToken = new Map((await clientsPublic(db)).map((c) => [c.token_id, c.kind]));
     return (await authOf().tokens()).map((t) => ({
       id: t.id,
       label: t.label ?? "",
+      kind: byToken.get(t.id) ?? t.kind ?? "admin",
       created: t.created ?? null,
       last_used: t.last_used ?? null,
     }));
@@ -477,6 +565,8 @@ export function createApp(deps: AppDeps): Hono {
   const serveAdminIndex = async (c: Context) => {
     const g = await gate(c, "console");
     if (!g.ok) return g.response;
+    const denied = ensureAdmin(c, g);
+    if (denied) return denied;
     return serveAsset(c, "/index.html", MIME[".html"]);
   };
   app.get("/", async (c) => {
@@ -490,11 +580,15 @@ export function createApp(deps: AppDeps): Hono {
   app.get("/settings", async (c) => {
     const g = await gate(c, "console");
     if (!g.ok) return g.response;
+    const denied = ensureAdmin(c, g);
+    if (denied) return denied;
     return serveAsset(c, "/settings.html", MIME[".html"]);
   });
   app.get("/settings.html", async (c) => {
     const g = await gate(c, "console");
     if (!g.ok) return g.response;
+    const denied = ensureAdmin(c, g);
+    if (denied) return denied;
     return serveAsset(c, "/settings.html", MIME[".html"]);
   });
 
@@ -561,28 +655,33 @@ export function createApp(deps: AppDeps): Hono {
             console.error(`[auth] 随客户端删除令牌 ${deleted.id}（${deleted.label || ""}）`);
           }
         }
-        return json(c, { ok: true, ...(await buildFeedsJson({ kind: "admin", id: "" })) });
+        return json(c, { ok: true, ...(await buildFeedsJson(g.caller, g.rawToken)) });
       }
       if (body.id) {
         const row = await renameClient(db, pyStr(body.id), pyStr(body.name ?? ""));
         return json(c, {
           ok: true,
           client: row,
-          ...(await buildFeedsJson({ kind: "admin", id: "" })),
+          ...(await buildFeedsJson(g.caller, g.rawToken)),
         });
       }
       const name = pyStr(body.name ?? "").trim();
       if (!name) {
         return json(c, { error: "客户端要有名字（比如「Mac 采集器」）" }, 400);
       }
+      const rawKind = pyStr(body.kind || body.type || "push").trim().toLowerCase();
+      if (rawKind !== "push" && rawKind !== "read") {
+        return json(c, { error: "客户端类型只能是 push（推送）或 read（阅读）" }, 400);
+      }
+      const clientKind: ClientKind = rawKind === "read" ? "read" : "push";
       const auth = authOf();
       if (!(await auth.isEnabled())) {
         return json(c, { error: "先建一个用户（设置 → 用户），才有令牌可发" }, 400);
       }
-      const minted = await auth.addToken(`客户端：${name}`);
+      const minted = await auth.addToken(`客户端：${name}`, clientKind);
       let row;
       try {
-        row = await registerClient(db, name, minted.id);
+        row = await registerClient(db, name, minted.id, clientKind);
       } catch (err) {
         await auth.deleteToken(minted.id).catch(() => null);
         throw err;
@@ -592,7 +691,7 @@ export function createApp(deps: AppDeps): Hono {
         client: row,
         token: minted.token,
         token_id: minted.id,
-        ...(await buildFeedsJson({ kind: "admin", id: "" })),
+        ...(await buildFeedsJson(g.caller, g.rawToken)),
       });
     } catch (err) {
       if (err instanceof PushError || err instanceof AuthError) {
@@ -671,11 +770,17 @@ export function createApp(deps: AppDeps): Hono {
         const tok = await auth.renameToken(pyStr(body.id), pyStr(body.label ?? ""));
         return json(c, { ok: true, token: tok, tokens: await publicTokens() });
       }
-      const minted = await auth.addToken(pyStr(body.label ?? ""));
+      const rawKind = pyStr(body.kind ?? "").trim().toLowerCase();
+      if (rawKind && rawKind !== "admin" && rawKind !== "read") {
+        return json(c, { error: "访问令牌类型只能是 read（阅读）或 admin（管理）" }, 400);
+      }
+      const tokenKind: TokenKind = rawKind === "admin" ? "admin" : "read";
+      const minted = await auth.addToken(pyStr(body.label ?? ""), tokenKind);
       return json(c, {
         ok: true,
         id: minted.id,
         token: minted.token,
+        kind: minted.kind,
         tokens: await publicTokens(),
       });
     } catch (err) {
@@ -703,12 +808,15 @@ export function createApp(deps: AppDeps): Hono {
   app.get("/api/feeds", async (c) => {
     const g = await gate(c, "console");
     if (!g.ok) return g.response;
-    return json(c, await buildFeedsJson(g.caller));
+    return json(c, await buildFeedsJson(g.caller, g.rawToken));
   });
 
   app.post("/api/feeds", async (c) => {
     const g = await gate(c, "console");
     if (!g.ok) return g.response;
+    if (g.caller.role === "read") {
+      return json(c, { error: "阅读令牌只读，不能修改 feed" }, 403);
+    }
     const parsed = await readJsonObject(c);
     if (!parsed.ok) return parsed.response;
     const body = parsed.body;
@@ -724,7 +832,7 @@ export function createApp(deps: AppDeps): Hono {
         const row = await resolveFeed(db, pyStr(body.id || body.name || ""));
         ownFeed(row);
         await deleteFeed(db, row.id);
-        return json(c, { ok: true, ...(await buildFeedsJson(g.caller)) });
+        return json(c, { ok: true, ...(await buildFeedsJson(g.caller, g.rawToken)) });
       }
       if (body.id) {
         const row = await resolveFeed(db, pyStr(body.id));
@@ -739,7 +847,7 @@ export function createApp(deps: AppDeps): Hono {
           fields.showcase = Boolean(body.showcase);
         }
         const updated = await updateFeed(db, row.id, fields);
-        return json(c, { ok: true, feed: updated, ...(await buildFeedsJson(g.caller)) });
+        return json(c, { ok: true, feed: updated, ...(await buildFeedsJson(g.caller, g.rawToken)) });
       }
       if (body.showcase && !g.admin) {
         return json(c, { error: "只有管理员可以创建 showcase feed" }, 403);
@@ -750,17 +858,22 @@ export function createApp(deps: AppDeps): Hono {
         kind === "client" ? cid : "",
         g.admin && Boolean(body.showcase),
       );
+      const tok = await urlTokensFor(g.caller, g.rawToken);
+      const ownerIngest = row.client
+        ? tok.ingestTokens?.[row.client] || ""
+        : tok.adminIngestToken || "";
+      const ingestTok = ownerIngest || tok.ingestToken || "";
       return json(c, {
         ok: true,
         created,
         feed: {
           id: row.id,
           name: row.name,
-          ingest: ingestUrl(row, site.baseUrl),
-          feed: feedUrl(row, site.baseUrl, ".atom"),
-          json: feedUrl(row, site.baseUrl, ".json"),
+          ingest: withToken(ingestUrl(row, site.baseUrl), ingestTok),
+          feed: withToken(feedUrl(row, site.baseUrl, ".atom"), tok.readToken),
+          json: withToken(feedUrl(row, site.baseUrl, ".json"), tok.readToken),
         },
-        ...(await buildFeedsJson(g.caller)),
+        ...(await buildFeedsJson(g.caller, g.rawToken)),
       });
     } catch (err) {
       if (err instanceof PushError) return json(c, { error: err.message }, 400);
@@ -772,6 +885,9 @@ export function createApp(deps: AppDeps): Hono {
   const ingestHandler = async (c: Context): Promise<Response> => {
     const g = await gate(c, "machine");
     if (!g.ok) return g.response;
+    if (g.caller.role === "read") {
+      return json(c, { error: "阅读令牌只读，不能推送内容" }, 403);
+    }
     const p = pathname(c);
     const raw = await readRawBody(c);
     if (!raw.ok) return raw.response;
@@ -853,22 +969,48 @@ export function createApp(deps: AppDeps): Hono {
   app.get("/api/ingest/*", async (c) => {
     const g = await gate(c, "machine");
     if (!g.ok) return g.response;
+    if (g.caller.role === "read") {
+      return json(c, { error: "阅读令牌只读，不能访问推送状态" }, 403);
+    }
     const p = pathname(c);
     const sid = decodeComponent(p.slice("/api/ingest/".length).replace(/^\/+|\/+$/g, ""));
     if (!sid) return json(c, { error: "缺 source_id" }, 400);
-    return json(c, await ingestStatus(sid, db));
+    let row: FeedRow;
+    try {
+      row = await resolveFeed(db, sid);
+    } catch (err) {
+      if (err instanceof PushError) return json(c, { error: err.message }, 404);
+      throw err;
+    }
+    if (g.caller.role === "push" && (row.client || "") !== (g.caller.id || "")) {
+      return json(c, { error: "这个 feed 不归你管" }, 403);
+    }
+    return json(c, await ingestStatus(row.id, db));
   });
 
   // ---------------------------------------------------------------- client page / feed page / feeds output
   app.get("/client/*", async (c) => {
     const g = await gate(c, "console");
     if (!g.ok) return g.response;
+    const denied = ensureAdmin(c, g);
+    if (denied) return denied;
     const p = pathname(c);
     const cid = decodeComponent(p.slice("/client/".length).replace(/^\/+|\/+$/g, ""));
     const cl = (await clientsPublic(db)).find((x) => x.id === cid);
     if (!cl) return json(c, { error: `没有这个客户端 ${cid}` }, 404);
     const base = site.baseUrl || runtime.origin(c);
-    const feeds = await publicFeeds(db, site, base, cid);
+    const secret = cl.token_id ? await authOf().tokenSecret(cl.token_id) : "";
+    let feeds;
+    if (cl.kind === "read") {
+      // Read clients can read every feed; URLs embed that client's own token.
+      feeds = await publicFeeds(db, site, base, null, { readToken: secret });
+    } else {
+      const fallbackRead = await defaultReadToken();
+      feeds = await publicFeeds(db, site, base, cid, {
+        readToken: fallbackRead,
+        ingestToken: secret,
+      });
+    }
     return htmlResponse(clientPageHtml(cl, feeds));
   });
 
@@ -889,6 +1031,8 @@ export function createApp(deps: AppDeps): Hono {
       if (!showcaseFeed) {
         const g = await gate(c, "console");
         if (!g.ok) return g.response;
+        const denied = denyPushRead(c, g);
+        if (denied) return denied;
       }
       try {
         const res = await feedEntryByKey(db, fid, key);
@@ -910,6 +1054,8 @@ export function createApp(deps: AppDeps): Hono {
     if (!showcaseFeed) {
       const g = await gate(c, "console");
       if (!g.ok) return g.response;
+      const denied = denyPushRead(c, g);
+      if (denied) return denied;
     }
     const dateParam = new URL(c.req.url).searchParams.get("date")?.trim();
     if (dateParam && feedRow) {
@@ -985,6 +1131,8 @@ export function createApp(deps: AppDeps): Hono {
     if (!showcaseFeed) {
       g = await gate(c, "machine");
       if (!g.ok) return g.response;
+      const denied = denyPushRead(c, g);
+      if (denied) return denied;
     }
     const base = site.baseUrl || runtime.origin(c);
     let payload;

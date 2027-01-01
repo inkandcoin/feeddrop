@@ -121,10 +121,10 @@ const USAGE = `FeedDrop：外部推送内容的 Feed 托管服务
   feeddrop [--root <dir>] user status
   feeddrop [--root <dir>] user set <name> [--password <pw>]
   feeddrop [--root <dir>] token list
-  feeddrop [--root <dir>] token add [label]
+  feeddrop [--root <dir>] token add [label] [--admin]
   feeddrop [--root <dir>] token delete <id>
   feeddrop [--root <dir>] client list
-  feeddrop [--root <dir>] client add <name>
+  feeddrop [--root <dir>] client add <name> [--read]
   feeddrop [--root <dir>] client rename <key> <name>
   feeddrop [--root <dir>] client delete <key>
   feeddrop [--root <dir>] feed list
@@ -213,15 +213,18 @@ async function cmdToken(root: string, args: string[]): Promise<number> {
         return 0;
       }
       for (const t of rows) {
-        console.log(`${t.id}  ${t.label || ""}  last_used=${t.last_used || "never"}`);
+        console.log(`${t.id}  [${t.kind || "admin"}]  ${t.label || ""}  last_used=${t.last_used || "never"}`);
       }
       return 0;
     }
     if (action === "add") {
-      const { positional } = parseCommandArgs(rest);
+      const { positional, flags } = parseCommandArgs(rest, [], ["admin", "read"]);
       const label = positional[0] || "CLI";
-      const minted = await auth.addToken(label);
-      console.log(`令牌已生成（id=${minted.id}，仅显示这一次）：\n\n  ${minted.token}\n`);
+      const kind = flags.admin ? "admin" : "read";
+      const minted = await auth.addToken(label, kind);
+      console.log(
+        `令牌已生成（id=${minted.id}，类型=${minted.kind}，仅显示这一次）：\n\n  ${minted.token}\n`,
+      );
       return 0;
     }
     if (action === "delete") {
@@ -263,12 +266,12 @@ async function cmdClient(root: string, args: string[]): Promise<number> {
         return 0;
       }
       for (const c of rows) {
-        console.log(`${c.id}  ${c.name}  feeds=${c.feeds}  last_push=${c.last_push || "-"}`);
+        console.log(`${c.id}  [${c.kind}]  ${c.name}  feeds=${c.feeds}  last_push=${c.last_push || "-"}`);
       }
       return 0;
     }
     if (action === "add") {
-      const { positional } = parseCommandArgs(rest);
+      const { positional, flags } = parseCommandArgs(rest, [], ["read", "push"]);
       const name = positional[0];
       if (!name) {
         console.error("错误：缺少客户端名称");
@@ -278,15 +281,18 @@ async function cmdClient(root: string, args: string[]): Promise<number> {
         console.error("先建一个用户（feeddrop user set <名字>），才有令牌可发");
         return 2;
       }
-      const minted = await auth.addToken(`客户端：${name}`);
+      const kind = flags.read ? "read" : "push";
+      const minted = await auth.addToken(`客户端：${name}`, kind);
       let row;
       try {
-        row = await registerClient(db, name, minted.id);
+        row = await registerClient(db, name, minted.id, kind);
       } catch (err) {
         await auth.deleteToken(minted.id).catch(() => null);
         throw err;
       }
-      console.log(`已注册客户端：${row.name}  id=${row.id}\n令牌（仅显示这一次）：\n\n  ${minted.token}\n`);
+      console.log(
+        `已注册客户端：${row.name}（${kind === "read" ? "阅读客户端" : "推送客户端"}）  id=${row.id}\n令牌（仅显示这一次）：\n\n  ${minted.token}\n`,
+      );
       return 0;
     }
     if (action === "rename") {

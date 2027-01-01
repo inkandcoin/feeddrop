@@ -40,6 +40,12 @@ test("tokens crud", async () => {
     await a.setUser("admin", "password123");
     const minted = await a.addToken("Reeder");
     assert.equal((await a.checkToken(minted.token))?.id, minted.id);
+    assert.equal((await a.checkToken(minted.token))?.kind, "admin");
+    assert.equal(await a.tokenSecret(minted.id), minted.token);
+    const readTok = await a.addToken("Reader", "read");
+    assert.equal((await a.checkToken(readTok.token))?.kind, "read");
+    assert.equal((await a.tokens()).find((t) => t.id === readTok.id)?.kind, "read");
+    assert.equal(await a.tokenSecret("missing"), "");
 
     await a.renameToken(minted.id, "NetNewsWire");
     assert.equal((await a.tokens())[0]?.label, "NetNewsWire");

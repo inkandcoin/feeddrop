@@ -34,12 +34,16 @@ export interface EntryWithHash extends Entry {
   contentHash: string;
 }
 
+export type TokenKind = "admin" | "read" | "push";
+export type ClientKind = "push" | "read";
+
 export interface TokenRow {
   id: string;
   label: string;
   created: string;
   last_used: string | null;
   revoked?: number;
+  kind?: TokenKind;
 }
 
 export interface ClientRow {
@@ -47,6 +51,7 @@ export interface ClientRow {
   name: string;
   token_id: string;
   created: string;
+  kind?: ClientKind;
 }
 
 export interface FeedRow {

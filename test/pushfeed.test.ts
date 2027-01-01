@@ -24,6 +24,10 @@ test("client and feed lifecycle", async () => {
   await withDb(async (db) => {
     const cl = await registerClient(db, "Mac 采集器", "tok1");
     assert.equal(cl.name, "Mac 采集器");
+    assert.equal(cl.kind, "push");
+    const reader = await registerClient(db, "Reader", "tok3", "read");
+    assert.equal(reader.kind, "read");
+    assert.equal((await clientsPublic(db)).find((c) => c.id === reader.id)?.kind, "read");
 
     const f1 = await createFeed(db, "少数派", cl.id);
     assert.equal(f1.created, true);
@@ -196,6 +200,15 @@ test("feeds public reports stats, sample, and URLs", async () => {
     assert.equal(e?.entries, 0);
     assert.equal(e?.oldest, "");
     assert.equal(e?.ingest, `/api/ingest/${empty.row.id}`);
+
+    const tokRows = await feedsPublic(db, site, "https://drop.example.com", null, {
+      readToken: "rtok",
+      ingestToken: "ptok",
+    });
+    const tr = tokRows.find((x) => x.id === f.row.id)!;
+    assert.equal(tr.feed, `https://drop.example.com/u/${f.row.id}.atom?token=rtok`);
+    assert.equal(tr.json, `https://drop.example.com/u/${f.row.id}.json?token=rtok`);
+    assert.equal(tr.ingest, `https://drop.example.com/api/ingest/${f.row.id}?token=ptok`);
   });
 });
 

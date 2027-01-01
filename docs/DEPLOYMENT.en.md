@@ -68,7 +68,9 @@ FD_BASE_URL=https://drop.example.com node dist/src/cli.js serve --host 127.0.0.1
 
 - Feeds marked `showcase=1` and their entries are the permanent showcase layer; cleanup hard-deletes everything else (visitor clients/tokens/feeds/entries).
 - With `FD_DEMO_MODE=1`: `/` and `/demo` list showcase feeds publicly; showcase feeds expose `/feed/<id>/` (supports `#<date>` anchors and `?date=YYYY-MM-DD`), per-entry pages `/feed/<id>/entry/<guid or entry id>/`, `/u/<id>.atom|json` (`noindex`, strict CSP, `no-referrer`); other feeds, `/u/all.atom`, and `/client/*` keep auth; admin stays at `/admin`, `/settings`.
-- Only admins can set `showcase`; client tokens get 403.
+- Only admins can set `showcase`; both push and read client tokens get 403.
+- Push clients can create and manage their own feeds (never feeds of other clients or unowned feeds) and cannot read `/u/*`; read clients/tokens can read all feeds (`/u/*`, `/feed/*`, `GET /api/feeds`) but cannot push or modify feeds. Create clients with `kind: "push"|"read"`; mint tokens with `kind: "read"|"admin"` (default `read`).
+- Copied subscription URLs include `?token=<read token>`; tokens keep their secret only to build such URLs (verification remains sha256). Tokens created before this change have no stored secret; create a new read client/token to get tokenized URLs.
 - Setup: admin creates a dedicated client/token and a feed owned by it, then marks showcase (`POST /api/feeds {"id":"...","showcase":true}`; Node CLI: `feed showcase <key> on` or `feed add <name> --client <key> --showcase`). The client pushes via `POST /api/ingest/<feed_id>`.
 - Cleanup: Node `feeddrop demo cleanup --yes`; Workers add `"triggers": {"crons": ["0 4 * * *"]}` to `wrangler.jsonc` to enable the `scheduled` cleanup (requires `FD_DEMO_MODE=1`, mark showcase first). Keeps users/meta, showcase feeds + entries/cache, their owning client/token, and unlinked tokens; deleted showcase feeds are not restored.
 

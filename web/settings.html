@@ -54,6 +54,10 @@
     <div id="tokens"><div class="dim-text" data-i18n="common.loading">读取中…</div></div>
     <div style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line)">
       <div class="row">
+        <select class="fd-input" id="newkind" style="flex:0 1 190px">
+          <option value="read" data-i18n="settings.token_kind_read">阅读令牌（可读全部 feed）</option>
+          <option value="admin" data-i18n="settings.token_kind_admin">管理令牌（全部权限）</option>
+        </select>
         <input class="fd-input" id="newlabel" placeholder="新令牌备注（例如：iPhone Reeder）" data-i18n-placeholder="settings.token_ph">
         <button type="button" class="btn primary" id="mint" data-i18n="settings.token_mint">生成令牌</button>
       </div>
@@ -137,6 +141,7 @@ function renderTokens(list) {
   el.innerHTML = list.map(tk => `
     <div class="tk" data-tid="${esc(tk.id)}">
       <div class="tk-name">
+        <span class="fd-badge">${esc(t(tk.kind === 'admin' ? 'settings.token_kind_tag_admin' : tk.kind === 'push' ? 'settings.token_kind_tag_push' : 'settings.token_kind_tag_read'))}</span>
         <b data-rename title="${esc(t('settings.click_rename'))}">${esc(tk.label || t('common.unnamed'))}</b>
         <span class="tk-id">${esc(tk.id)}${tk.last_used ? ' · ' + esc(tk.last_used.slice(0, 16)) : ''}</span>
       </div>
@@ -181,7 +186,8 @@ function renderTokens(list) {
 
 $('mint').onclick = async () => {
   const label = $('newlabel').value.trim();
-  const [ok, j] = await post('/api/auth/tokens', { label });
+  const kind = $('newkind').value === 'admin' ? 'admin' : 'read';
+  const [ok, j] = await post('/api/auth/tokens', { label, kind });
   if (!ok) { msg($('tst'), j.error || t('common.fail'), false); return; }
   $('newlabel').value = '';
   $('tst').innerHTML = `${esc(t('settings.token_minted'))}<code class="fd-code">${esc(j.token)}</code>`;

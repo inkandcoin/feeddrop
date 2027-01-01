@@ -1,12 +1,13 @@
 /**
  * Single user + tokens: one password for the console, tokens for machines.
  * Password hashing uses PBKDF2-HMAC-SHA256 via Web Crypto (works on Node and Workers);
- * tokens are stored as sha256 only; session cookies are HMAC-signed.
+ * tokens are verified via sha256 hash and also keep their secret so subscription URLs
+ * can embed ?token=; session cookies are HMAC-signed.
  */
 
 import { bytesToHex, hexToBytes, base64UrlDecode, base64UrlEncode, newTokenIdHex, randomHex, randomToken } from "./ids.ts";
 import { sha256Hex } from "./contract.ts";
-import type { Db, TokenRow } from "./types.ts";
+import type { ClientKind, Db, TokenKind, TokenRow } from "./types.ts";
 
 // Cloudflare Workers Web Crypto caps PBKDF2 at 100,000 iterations (Python used 210,000).
 export const ITER = 100_000;
@@ -165,36 +166,49 @@ export class Auth {
   }
 
   // ---------------------------------------------------------------- tokens
-  async addToken(label: string): Promise<{ id: string; token: string }> {
+  async addToken(
+    label: string,
+    kind: TokenKind | ClientKind = "admin",
+  ): Promise<{ id: string; token: string; kind: TokenKind }> {
     if (!(await this.isEnabled())) throw new AuthError("还没有用户：先 `feeddrop user set <名字>`");
+    const cleanKind: TokenKind = kind === "read" || kind === "push" ? kind : "admin";
     const token = randomToken();
     const tid = newTokenIdHex();
     const hash = await sha256Hex(token);
     const cleanLabel = (label || "").trim() || "未命名";
     await this.db.run(
-      `INSERT INTO tokens (id, label, hash, created, last_used, revoked)
-       VALUES (?, ?, ?, ?, NULL, 0)`,
-      [tid, cleanLabel, hash, nowIsoSeconds()],
+      `INSERT INTO tokens (id, label, hash, secret, kind, created, last_used, revoked)
+       VALUES (?, ?, ?, ?, ?, ?, NULL, 0)`,
+      [tid, cleanLabel, hash, token, cleanKind, nowIsoSeconds()],
     );
-    return { id: tid, token };
+    return { id: tid, token, kind: cleanKind };
   }
 
   async tokens(): Promise<TokenRow[]> {
     const rows = await this.db.all<TokenRow>(
-      `SELECT id, label, created, last_used, revoked FROM tokens
+      `SELECT id, label, kind, created, last_used, revoked FROM tokens
        WHERE revoked = 0 ORDER BY rowid ASC`,
     );
     return rows.map((r) => ({
       id: r.id,
       label: r.label ?? "",
+      kind: (r.kind || "admin") as TokenKind,
       created: r.created ?? null,
       last_used: r.last_used ?? null,
     }));
   }
 
+  async tokenSecret(tid: string): Promise<string> {
+    const row = await this.db.first<{ secret: string }>(
+      "SELECT secret FROM tokens WHERE id = ? LIMIT 1",
+      [tid],
+    );
+    return row?.secret || "";
+  }
+
   async deleteToken(tid: string): Promise<TokenRow | null> {
     const row = await this.db.first<TokenRow>(
-      `SELECT id, label, created, last_used, revoked FROM tokens
+      `SELECT id, label, kind, created, last_used, revoked FROM tokens
        WHERE id = ? OR label = ? ORDER BY rowid ASC LIMIT 1`,
       [tid, tid],
     );
@@ -203,6 +217,7 @@ export class Auth {
     return {
       id: row.id,
       label: row.label ?? "",
+      kind: (row.kind || "admin") as TokenKind,
       created: row.created,
       last_used: row.last_used,
     };
@@ -212,7 +227,7 @@ export class Auth {
     const name = (label || "").trim();
     if (!name) throw new AuthError("名字不能为空");
     const target = await this.db.first<TokenRow>(
-      `SELECT id, label, created, last_used, revoked FROM tokens
+      `SELECT id, label, kind, created, last_used, revoked FROM tokens
        WHERE id = ? OR label = ? ORDER BY rowid ASC LIMIT 1`,
       [tid, tid],
     );
@@ -226,6 +241,7 @@ export class Auth {
     return {
       id: target.id,
       label: name,
+      kind: (target.kind || "admin") as TokenKind,
       created: target.created,
       last_used: target.last_used,
     };
@@ -235,7 +251,7 @@ export class Auth {
     if (!token) return null;
     const hash = await sha256Hex(token);
     const row = await this.db.first<TokenRow>(
-      `SELECT id, label, created, last_used, revoked FROM tokens
+      `SELECT id, label, kind, created, last_used, revoked FROM tokens
        WHERE hash = ? AND revoked = 0 LIMIT 1`,
       [hash],
     );
@@ -253,6 +269,7 @@ export class Auth {
     return {
       id: row.id,
       label: row.label ?? "",
+      kind: (row.kind || "admin") as TokenKind,
       created: row.created,
       last_used: row.last_used ?? null,
     };

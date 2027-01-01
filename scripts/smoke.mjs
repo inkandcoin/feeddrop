@@ -92,13 +92,18 @@ const session = cookieOf(r.res);
 ok(session.startsWith("fd_session="), "login sets fd_session cookie");
 const S = { Cookie: session };
 
-// 3. register client -> token -> client creates feed
-r = await req("/api/clients", { headers: S, json: { name: `Smoke Mac ${TAG}` } });
+// 3. register push client -> token -> client creates feed; register read client
+r = await req("/api/clients", { headers: S, json: { name: `Smoke Mac ${TAG}`, kind: "push" } });
 ok(r.status === 200 && r.data?.token && r.data?.client?.id, "POST /api/clients issues token");
 const clientId = r.data.client.id;
 const clientName = r.data.client.name;
 const token = r.data.token;
 const T = { Authorization: `Bearer ${token}` };
+r = await req("/api/clients", { headers: S, json: { name: `Smoke Reader ${TAG}`, kind: "read" } });
+ok(r.status === 200 && r.data?.token && r.data?.client?.kind === "read", "POST /api/clients registers read client");
+const readerId = r.data.client.id;
+const readerToken = r.data.token;
+const R = { Authorization: `Bearer ${readerToken}` };
 
 r = await req("/api/feeds", { headers: T, json: { name: `Smoke Feed ${TAG}` } });
 ok(r.status === 200 && r.data?.feed?.id, "POST /api/feeds with client token");
@@ -157,23 +162,41 @@ r = await req("/api/ingest", {
 });
 ok(r.status === 200 && r.data?.source_id === channelFeedId, "channel feed is idempotent");
 
-// 5. feed outputs (token via query/header) + ETag 304
+// 5. feed outputs (read token via query/header) + ETag 304; push token cannot read
 r = await req(`/u/${feedId}.atom?token=${encodeURIComponent(token)}`);
-ok(r.status === 200 && (r.headers.get("content-type") || "").includes("application/atom+xml"), "GET atom feed");
+ok(r.status === 403, "push token cannot read feeds");
+r = await req(`/u/${feedId}.atom?token=${encodeURIComponent(readerToken)}`);
+ok(r.status === 200 && (r.headers.get("content-type") || "").includes("application/atom+xml"), "GET atom feed with read token");
 ok(r.text.includes("Smoke 第一篇") && r.text.includes("v2 更新版本"), "atom contains updated content");
 const etag = r.headers.get("etag");
 ok(Boolean(etag), "atom has ETag");
-r = await req(`/u/${feedId}.atom`, { headers: { ...T, "If-None-Match": etag } });
+r = await req(`/u/${feedId}.atom`, { headers: { ...R, "If-None-Match": etag } });
 ok(r.status === 304, "atom conditional GET returns 304");
 
-r = await req(`/u/${feedId}.json?token=${encodeURIComponent(token)}`);
+r = await req(`/u/${feedId}.json?token=${encodeURIComponent(readerToken)}`);
 ok(r.status === 200 && (r.headers.get("content-type") || "").includes("application/feed+json"), "GET json feed");
 ok(r.data?.version === "https://jsonfeed.org/version/1.1" && r.data?.items?.length === 1, "json feed contract");
 ok(r.data.items[0].url === "https://example.com/smoke-1", "json feed canonical URL");
 ok(r.data.items[0].authors === undefined, "no author when omitted");
 
-r = await req(`/u/all.atom?token=${encodeURIComponent(token)}`);
+r = await req(`/u/all.atom?token=${encodeURIComponent(readerToken)}`);
 ok(r.status === 200 && r.text.includes("全部推送"), "GET /u/all.atom");
+
+// Read client sees all feeds with its token embedded in copied URLs; cannot push/modify.
+r = await req("/api/feeds", { headers: R });
+ok(r.status === 200 && r.data?.feeds?.length === 2, "read client sees all feeds");
+ok(typeof r.data.feeds[0]?.feed === "string" && r.data.feeds[0].feed.includes(`token=${encodeURIComponent(readerToken)}`), "copied feed URL embeds read token");
+const copied = new URL(r.data.feeds[0].feed, BASE);
+r = await req(`${copied.pathname}${copied.search}`);
+ok(r.status === 200, "copied tokenized feed URL works");
+r = await req(`/api/ingest/${feedId}`, { headers: R, json: { url: "https://example.com/reader", text: "x" } });
+ok(r.status === 403, "read token cannot ingest");
+r = await req("/api/feeds", { headers: R, json: { name: `Reader Feed ${TAG}` } });
+ok(r.status === 403, "read token cannot create feeds");
+r = await req("/api/feeds", { headers: R, json: { id: feedId, name: "Hijack" } });
+ok(r.status === 403, "read token cannot modify feeds");
+r = await req(`/client/${readerId}/`, { headers: S });
+ok(r.status === 200 && r.text.includes(`Smoke Reader ${TAG}`) && r.text.includes(`token=${encodeURIComponent(readerToken)}`), "read client page lists readable feeds with tokenized URLs");
 
 // 6. pages
 r = await req(`/feed/${feedId}/`, { headers: S });
@@ -199,7 +222,7 @@ ok(r.status === 200 && r.data?.count === 1, "GET /api/ingest/<feed> status");
 // 8. rename / disable / enable
 r = await req("/api/feeds", { headers: S, json: { id: feedId, name: `Smoke Feed Renamed ${TAG}` } });
 ok(r.status === 200 && r.data?.feed?.name === `Smoke Feed Renamed ${TAG}`, "rename feed");
-r = await req(`/u/${feedId}.atom?token=${encodeURIComponent(token)}`);
+r = await req(`/u/${feedId}.atom?token=${encodeURIComponent(readerToken)}`);
 ok(r.text.includes(`Smoke Feed Renamed ${TAG}`), "atom reflects renamed title");
 r = await req("/api/feeds", { headers: S, json: { id: feedId, disabled: true } });
 ok(r.status === 200, "disable feed");
@@ -212,8 +235,8 @@ r = await req("/api/feeds", { headers: S, json: { id: feedId, disabled: false } 
 ok(r.status === 200, "enable feed");
 
 // 9. token management
-r = await req("/api/auth/tokens", { headers: S, json: { label: `Smoke Reader ${TAG}` } });
-ok(r.status === 200 && r.data?.token, "mint token");
+r = await req("/api/auth/tokens", { headers: S, json: { label: `Smoke Token ${TAG}`, kind: "read" } });
+ok(r.status === 200 && r.data?.token && r.data?.kind === "read", "mint read token");
 const mintedId = r.data.id;
 r = await req("/api/auth/tokens", { headers: S, json: { id: mintedId, label: `Smoke Reader 2 ${TAG}` } });
 ok(r.status === 200, "rename token");

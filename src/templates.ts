@@ -8,6 +8,7 @@ export interface ClientPublic {
   name: string;
   created: string;
   token_id: string;
+  kind?: string;
   feeds: number;
   last_push: string;
 }
@@ -57,9 +58,11 @@ const CLIENT_PAGE_SCRIPT = `(function () {
   const st = document.getElementById('client-stats');
   if (st) {
     const tok = st.dataset.token || t('common.none');
-    st.innerHTML = \`<span><b>\${st.dataset.feeds}</b> \${esc(t('home.stat_feeds_unit'))}</span>\`
+    const isRead = st.dataset.kind === 'read';
+    st.innerHTML = (isRead ? \`<span>\${esc(t('home.client_read_stat'))}</span>\` : '')
+      + \`<span><b>\${st.dataset.feeds}</b> \${esc(t('home.stat_feeds_unit'))}</span>\`
       + \`<span>\${esc(t('home.total_entries', { n: st.dataset.total }))}</span>\`
-      + \`<span>\${esc(t('home.last_push', { when: when(st.dataset.last) }))}</span>\`
+      + (isRead ? '' : \`<span>\${esc(t('home.last_push', { when: when(st.dataset.last) }))}</span>\`)
       + \`<span>\${esc(t('home.token_label'))} <code class="fd-code">\${esc(tok)}</code></span>\`;
   }
   document.querySelectorAll('[data-feed-meta]').forEach(el => {
@@ -76,11 +79,16 @@ const CLIENT_PAGE_SCRIPT = `(function () {
 
 export function clientPageHtml(cl: ClientPublic, feeds: PublicFeed[]): string {
   const total = feeds.reduce((sum, f) => sum + Number(f.entries || 0), 0);
-  const stats =
-    `<span><b>${feeds.length}</b> 条 feed</span>` +
-    `<span>共 <b>${total}</b> 条内容</span>` +
-    `<span>最近推送 <b>${esc(ago(cl.last_push) || "从未")}</b></span>` +
-    `<span>令牌 <code class="fd-code">${esc(cl.token_id || "无")}</code></span>`;
+  const isRead = cl.kind === "read";
+  const stats = isRead
+    ? `<span data-i18n="home.client_read_stat">可读全部 feed</span>` +
+      `<span><b>${feeds.length}</b> 条 feed</span>` +
+      `<span>共 <b>${total}</b> 条内容</span>` +
+      `<span>令牌 <code class="fd-code">${esc(cl.token_id || "无")}</code></span>`
+    : `<span><b>${feeds.length}</b> 条 feed</span>` +
+      `<span>共 <b>${total}</b> 条内容</span>` +
+      `<span>最近推送 <b>${esc(ago(cl.last_push) || "从未")}</b></span>` +
+      `<span>令牌 <code class="fd-code">${esc(cl.token_id || "无")}</code></span>`;
   const cards: string[] = [];
   for (const f of feeds) {
     const untitled = '<span data-i18n="common.untitled">（无标题）</span>';
@@ -113,6 +121,9 @@ export function clientPageHtml(cl: ClientPublic, feeds: PublicFeed[]): string {
         `<a class="btn sm" href="/feed/${esc(f.id)}/" target="_blank" rel="noreferrer" data-i18n="home.preview">预览</a>` +
         `<button type="button" class="btn sm" data-copy="${esc(f.feed)}" data-i18n="home.copy_atom">复制 Atom</button>` +
         `<button type="button" class="btn sm ghost" data-copy="${esc(f.json)}" data-i18n="home.copy_json">复制 JSON</button>` +
+        (isRead
+          ? ""
+          : `<button type="button" class="btn sm ghost" data-copy="${esc(f.ingest)}" data-i18n="home.copy_ingest">复制推送地址</button>`) +
         "</div></div>" +
         (sample ? `<ul class="pv">${sample}</ul>` : "") +
         "</div>",
@@ -120,7 +131,8 @@ export function clientPageHtml(cl: ClientPublic, feeds: PublicFeed[]): string {
   }
   const body =
     cards.join("") ||
-    '<div class="fd-empty" data-i18n="home.client_empty">这个客户端还没有创建 feed。</div>';
+    `<div class="fd-empty" data-i18n="${isRead ? "home.client_read_empty" : "home.client_empty"}">` +
+      `${isRead ? "还没有可读的 feed。" : "这个客户端还没有创建 feed。"}</div>`;
   return `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -136,11 +148,11 @@ ${CLIENT_PAGE_CSS}
 <header id="fd-nav"></header>
 <main class="fd-main">
 <div class="fd-head">
-  <div><h1>${esc(cl.name || cl.id || "")}</h1><p class="sub"><span data-i18n="home.client_sub">采集客户端</span> · <code class="fd-code">${esc(cl.id || "")}</code></p></div>
+  <div><h1>${esc(cl.name || cl.id || "")}</h1><p class="sub"><span data-i18n="${isRead ? "home.client_kind_read" : "home.client_kind_push"}">${isRead ? "阅读客户端" : "推送客户端"}</span> · <code class="fd-code">${esc(cl.id || "")}</code></p></div>
   <div class="fd-head-acts"><a class="btn sm" href="/" data-i18n="home.back">← 返回托管列表</a></div>
 </div>
-<div class="fd-metrics" id="client-stats" data-feeds="${feeds.length}" data-total="${total}" data-last="${esc(cl.last_push || "")}" data-token="${esc(cl.token_id || "")}">${stats}</div>
-<div class="fd-sec"><h2 data-i18n="home.client_feeds">托管的 feed</h2></div>${body}
+<div class="fd-metrics" id="client-stats" data-kind="${isRead ? "read" : "push"}" data-feeds="${feeds.length}" data-total="${total}" data-last="${esc(cl.last_push || "")}" data-token="${esc(cl.token_id || "")}">${stats}</div>
+<div class="fd-sec"><h2 data-i18n="${isRead ? "home.client_read_feeds" : "home.client_feeds"}">${isRead ? "可读的 feed" : "托管的 feed"}</h2></div>${body}
 </main>
 <script>
 ${CLIENT_PAGE_SCRIPT}

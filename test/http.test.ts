@@ -94,15 +94,26 @@ async function createClient(
   base: string,
   session: { Cookie: string },
   name: string,
-): Promise<{ id: string; name: string; token: string; token_id: string }> {
+  kind: "push" | "read" = "push",
+): Promise<{ id: string; name: string; token: string; token_id: string; kind: string }> {
   const res = await req(`${base}/api/clients`, {
     method: "POST",
-    body: { name },
+    body: { name, kind },
     headers: session,
   });
   assert.equal(res.status, 200, res.text);
-  const j = res.json() as { client: { id: string; name: string }; token: string; token_id: string };
-  return { id: j.client.id, name: j.client.name, token: j.token, token_id: j.token_id };
+  const j = res.json() as {
+    client: { id: string; name: string; kind: string };
+    token: string;
+    token_id: string;
+  };
+  return {
+    id: j.client.id,
+    name: j.client.name,
+    kind: j.client.kind,
+    token: j.token,
+    token_id: j.token_id,
+  };
 }
 
 test("full push and subscribe flow over real HTTP", async () => {
@@ -286,8 +297,9 @@ test("full push and subscribe flow over real HTTP", async () => {
       headers: sess,
     });
     assert.equal(mint.status, 200);
-    const mintJson = mint.json() as { id: string; token: string; tokens: unknown[] };
+    const mintJson = mint.json() as { id: string; token: string; kind: string; tokens: unknown[] };
     assert.ok(mintJson.token.length > 20);
+    assert.equal(mintJson.kind, "read");
     const rename = await req(`${srv.base}/api/auth/tokens`, {
       method: "POST",
       body: { id: mintJson.id, label: "Phone Reader" },
@@ -389,9 +401,83 @@ test("external requires token and client isolation", async () => {
     });
     assert.equal(clientsAsClient.status, 403);
 
-    // External feed read via query token works; loopback remains exempt.
-    const queryToken = await req(`${srv.base}/u/all.atom?token=${a.token}`, { headers: ext });
+    // Push tokens cannot read any feed output or preview pages.
+    const pushRead = await req(`${srv.base}/u/${fid1}.atom`, {
+      headers: { Authorization: `Bearer ${a.token}`, ...ext },
+    });
+    assert.equal(pushRead.status, 403);
+    const pushPreview = await req(`${srv.base}/feed/${fid1}/?token=${a.token}`, { headers: ext });
+    assert.equal(pushPreview.status, 403);
+    const pushClientPage = await req(`${srv.base}/client/${a.id}/?token=${a.token}`, {
+      headers: ext,
+    });
+    assert.equal(pushClientPage.status, 403);
+    // Push token cannot check another client's feed status.
+    const pushStatusOther = await req(`${srv.base}/api/ingest/${fid1}`, {
+      headers: { Authorization: `Bearer ${b.token}`, ...ext },
+    });
+    assert.equal(pushStatusOther.status, 403);
+
+    // Read client tokens can read every feed, but cannot push or modify feeds.
+    const reader = await createClient(srv.base, sess, "Reader", "read");
+    assert.equal(reader.kind, "read");
+    const queryToken = await req(`${srv.base}/u/all.atom?token=${reader.token}`, { headers: ext });
     assert.equal(queryToken.status, 200);
+    const readerAtom = await req(`${srv.base}/u/${fid1}.atom?token=${reader.token}`, { headers: ext });
+    assert.equal(readerAtom.status, 200);
+    assert.ok(readerAtom.text.includes("y"));
+    const readerPreview = await req(`${srv.base}/feed/${fid1}/?token=${reader.token}`, { headers: ext });
+    assert.equal(readerPreview.status, 200);
+    const readerFeeds = await req(`${srv.base}/api/feeds`, {
+      headers: { Authorization: `Bearer ${reader.token}`, ...ext },
+    });
+    assert.equal(readerFeeds.status, 200);
+    const readerFeedsJson = readerFeeds.json() as {
+      feeds: Array<{ id: string; feed: string; json: string; ingest: string }>;
+      clients: unknown[];
+    };
+    assert.equal(readerFeedsJson.feeds.length, 1);
+    assert.ok(readerFeedsJson.feeds[0]!.feed.includes(`token=${encodeURIComponent(reader.token)}`));
+    assert.ok(readerFeedsJson.feeds[0]!.json.includes(`token=${encodeURIComponent(reader.token)}`));
+    assert.deepEqual(readerFeedsJson.clients, []);
+    const readerIngest = await req(`${srv.base}/api/ingest/${fid1}`, {
+      method: "POST",
+      body: { url: "https://e.com/r", text: "r" },
+      headers: { Authorization: `Bearer ${reader.token}`, ...ext },
+    });
+    assert.equal(readerIngest.status, 403);
+    const readerCreate = await req(`${srv.base}/api/feeds`, {
+      method: "POST",
+      body: { name: "ReaderFeed" },
+      headers: { Authorization: `Bearer ${reader.token}`, ...ext },
+    });
+    assert.equal(readerCreate.status, 403);
+    const readerDelete = await req(`${srv.base}/api/feeds`, {
+      method: "POST",
+      body: { id: fid1, delete: true },
+      headers: { Authorization: `Bearer ${reader.token}`, ...ext },
+    });
+    assert.equal(readerDelete.status, 403);
+    const readerStatus = await req(`${srv.base}/api/ingest/${fid1}`, {
+      headers: { Authorization: `Bearer ${reader.token}`, ...ext },
+    });
+    assert.equal(readerStatus.status, 403);
+    const readerSettings = await req(`${srv.base}/api/settings`, {
+      headers: { Authorization: `Bearer ${reader.token}`, ...ext },
+    });
+    assert.equal(readerSettings.status, 403);
+    const readerHome = await req(`${srv.base}/`, {
+      headers: { Authorization: `Bearer ${reader.token}`, ...ext },
+    });
+    assert.equal(readerHome.status, 403);
+
+    // Admin feeds API embeds an available read token into copied URLs.
+    const adminFeeds = await req(`${srv.base}/api/feeds`, { headers: sess });
+    assert.equal(adminFeeds.status, 200);
+    const adminFeedsJson = adminFeeds.json() as { feeds: Array<{ id: string; feed: string }> };
+    const adminRow = adminFeedsJson.feeds.find((f) => f.id === fid1);
+    assert.ok(adminRow && adminRow.feed.includes("?token="));
+
     const loopback = await req(`${srv.base}/u/${fid1}.atom`);
     assert.equal(loopback.status, 200);
     const externalNoToken = await req(`${srv.base}/u/${fid1}.atom`, { headers: ext });

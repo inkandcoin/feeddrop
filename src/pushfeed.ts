@@ -4,7 +4,7 @@ import { newSourceId } from "./ids.ts";
 import { nowIsoSeconds } from "./auth.ts";
 import { outStamp, sha256Hex } from "./contract.ts";
 import { composeEntry, jsonFeed, plain } from "./emit.ts";
-import type { ClientRow, Db, Entry, FeedRow, SiteConfig, SqlValue } from "./types.ts";
+import type { ClientKind, ClientRow, Db, Entry, FeedRow, SiteConfig, SqlValue } from "./types.ts";
 
 export const FEEDS_MAX = 500;
 export const CLIENTS_MAX = 50;
@@ -44,16 +44,16 @@ function checkName(name: string, rows: Array<{ id: string; name: string }>, ownI
 
 // ---------------------------------------------------------------- clients
 export async function clients(db: Db): Promise<ClientRow[]> {
-  return db.all<ClientRow>("SELECT id, name, token_id, created FROM clients ORDER BY rowid ASC");
+  return db.all<ClientRow>("SELECT id, name, token_id, created, kind FROM clients ORDER BY rowid ASC");
 }
 
 export async function client(db: Db, cid: string): Promise<ClientRow | null> {
-  return db.first<ClientRow>("SELECT id, name, token_id, created FROM clients WHERE id = ?", [cid]);
+  return db.first<ClientRow>("SELECT id, name, token_id, created, kind FROM clients WHERE id = ?", [cid]);
 }
 
 export async function clientByToken(db: Db, tokenId: string): Promise<ClientRow | null> {
   return db.first<ClientRow>(
-    "SELECT id, name, token_id, created FROM clients WHERE token_id = ? ORDER BY rowid ASC LIMIT 1",
+    "SELECT id, name, token_id, created, kind FROM clients WHERE token_id = ? ORDER BY rowid ASC LIMIT 1",
     [tokenId],
   );
 }
@@ -63,29 +63,37 @@ export async function resolveClient(db: Db, key: string): Promise<ClientRow> {
   const row =
     (await client(db, k)) ??
     (await db.first<ClientRow>(
-      "SELECT id, name, token_id, created FROM clients WHERE lower(name) = lower(?) ORDER BY rowid ASC LIMIT 1",
+      "SELECT id, name, token_id, created, kind FROM clients WHERE lower(name) = lower(?) ORDER BY rowid ASC LIMIT 1",
       [k],
     ));
   if (!row) throw new PushError(`没有这个客户端：${k}`);
   return row;
 }
 
-export async function registerClient(db: Db, name: string, tokenId: string): Promise<ClientRow> {
+export async function registerClient(
+  db: Db,
+  name: string,
+  tokenId: string,
+  kind: ClientKind = "push",
+): Promise<ClientRow> {
   const rows = await clients(db);
   if (rows.length >= CLIENTS_MAX) throw new PushError(`客户端最多 ${CLIENTS_MAX} 个`);
   const clean = checkName(name, rows);
+  const clientKind: ClientKind = kind === "read" ? "read" : "push";
   const row: ClientRow = {
     id: newSourceId(),
     name: clean,
     token_id: tokenId,
     created: nowIsoSeconds(),
+    kind: clientKind,
   };
   try {
-    await db.run("INSERT INTO clients (id, name, token_id, created) VALUES (?, ?, ?, ?)", [
+    await db.run("INSERT INTO clients (id, name, token_id, created, kind) VALUES (?, ?, ?, ?, ?)", [
       row.id,
       row.name,
       row.token_id,
       row.created,
+      clientKind,
     ]);
   } catch (err) {
     if (/UNIQUE|constraint/i.test(String((err as Error).message))) {
@@ -126,12 +134,21 @@ export async function clientsPublic(db: Db): Promise<
     name: string;
     created: string;
     token_id: string;
+    kind: ClientKind;
     feeds: number;
     last_push: string;
   }>
 > {
   const allFeeds = await feeds(db);
-  const out = [];
+  const out: Array<{
+    id: string;
+    name: string;
+    created: string;
+    token_id: string;
+    kind: ClientKind;
+    feeds: number;
+    last_push: string;
+  }> = [];
   for (const c of await clients(db)) {
     const mine = allFeeds.filter((f) => (f.client || "") === c.id);
     let last = "";
@@ -141,6 +158,7 @@ export async function clientsPublic(db: Db): Promise<
       name: c.name,
       created: c.created || "",
       token_id: c.token_id || "",
+      kind: c.kind === "read" ? "read" : "push",
       feeds: mine.length,
       last_push: last,
     });
@@ -340,11 +358,24 @@ export interface PublicFeed {
   newest: string;
 }
 
+export interface FeedUrlTokens {
+  readToken?: string;
+  ingestToken?: string;
+  ingestTokens?: Record<string, string>;
+  adminIngestToken?: string;
+}
+
+export function withToken(url: string, token?: string): string {
+  if (!token) return url;
+  return `${url}${url.includes("?") ? "&" : "?"}token=${encodeURIComponent(token)}`;
+}
+
 export async function feedsPublic(
   db: Db,
   _site: SiteConfig,
   base = "",
   clientId?: string | null,
+  tokens: FeedUrlTokens = {},
 ): Promise<PublicFeed[]> {
   const rows = await feeds(db, clientId);
   if (!rows.length) return [];
@@ -392,6 +423,10 @@ export async function feedsPublic(
   const out: PublicFeed[] = rows.map((r) => {
     const agg = aggMap.get(r.id);
     const newest = agg?.newest ?? null;
+    const ownerIngest = r.client
+      ? tokens.ingestTokens?.[r.client] || ""
+      : tokens.adminIngestToken || "";
+    const ingestTok = ownerIngest || tokens.ingestToken || "";
     return {
       id: r.id,
       name: r.name,
@@ -400,9 +435,9 @@ export async function feedsPublic(
       showcase: Boolean(r.showcase),
       created: r.created || "",
       last_push: r.last_push || "",
-      ingest: ingestUrl(r, base),
-      feed: feedUrl(r, base, ".atom"),
-      json: feedUrl(r, base, ".json"),
+      ingest: withToken(ingestUrl(r, base), ingestTok),
+      feed: withToken(feedUrl(r, base, ".atom"), tokens.readToken),
+      json: withToken(feedUrl(r, base, ".json"), tokens.readToken),
       page: pagePath(r.id),
       sample: sampleMap.get(r.id) ?? [],
       entries: Number(agg?.entries ?? 0),

@@ -24,7 +24,7 @@ docker compose exec feeddrop feeddrop user set admin --password 'change-me-long-
 
 **Cloudflare Workers:** see the [Deployment Guide](docs/DEPLOYMENT.en.md) (D1 setup, migrations, admin init, deploy, local `wrangler dev`).
 
-Sign in at the service URL, register a client to get a token, then push:
+Sign in at the service URL and register a client to get a token. Clients come in two kinds: **push clients** (push to and manage their own feeds; cannot read feeds) and **read clients** (can read every feed; cannot push or modify feeds). Access tokens in Settings are also split into read tokens and admin tokens. Copied subscription URLs include `?token=<read token>` so external readers work directly. Then push:
 
 ```bash
 curl -X POST http://127.0.0.1:8790/api/ingest \
@@ -49,7 +49,8 @@ npm run smoke:node   # throwaway Node server + HTTP smoke
 - Passwords use PBKDF2-HMAC-SHA256 (100,000 iterations, Workers Web Crypto cap); old Python data is not auto-imported.
 - Workers has no loopback exemption; Node keeps it, and reverse proxies must forward `X-Forwarded-For`.
 - Local inbox `data/inbox` and `/api/drain` are Node-only.
-- Client tokens cannot call admin APIs or toggle a feed's `showcase` flag.
+- Push-client tokens cannot read feeds or call admin APIs; read clients/tokens are read-only and cannot push or modify feeds.
+- A push client can only modify feeds it created, never feeds owned by other clients or unowned feeds.
 
 ## License
 
